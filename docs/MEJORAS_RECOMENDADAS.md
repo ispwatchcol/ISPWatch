@@ -2996,7 +2996,12 @@ equipo compartido, las llamadas a la API siguen autenticadas aunque la pantalla 
 que haga `Auth::guard('web')->logout()`, `session()->invalidate()` y `regenerateToken()`, y que
 el frontend lo llame antes de limpiar el almacenamiento.
 
-### 📋 P-103 · La cartera asigna lo recibido sin mirar lo que ya abonó Facturación
+### ✅ P-103 · La cartera asigna lo recibido sin mirar lo que ya abonó Facturación — **resuelta 2026-10-16**
+
+> **Resuelta** (bitácora § 141). La cartera solo cubre lo que la factura todavía debe (total −
+> abonos de Facturación − saldo a favor aplicado − faltantes ya arrastrados). Si hay abonos de
+> Facturación y lo recibido pasa de eso, se rechaza con un 422 en `payment_received`. Sin
+> abonos ajenos, lo que sobra sigue siendo saldo a favor.
 
 Visto al corregir P-95 (bitácora § 116). `syncPayment()` asigna `min(recibido, total)` a la
 factura de instalación sin restar las asignaciones de **otros** pagos. Si Facturación ya saldó la
@@ -3260,7 +3265,7 @@ necesita saber si hay.
 | **P-100** | Token de Converza distinto (401/404) apaga el corte del panel sin aviso; sólo queda en el log | Un ISP moroso sigue entrando y nadie lo nota | 🟡 Media | 📋 Pendiente · componente `converza` en `/health` |
 | **P-101** | Con el panel suspendido (KAN-126) el ISP no puede registrar pagos y los cortes automáticos siguen | El suscriptor que paga en efectivo queda cortado | 🟡 Media | 📋 Pendiente · decisión de negocio |
 | **P-102** | El logout de la SPA no invalida la sesión del servidor (no hay ruta de logout) | La sesión sigue viva en un equipo compartido (y la cookie de «recordarme» la reabre) | 🟡 Media | 📋 Pendiente · `POST /api/logout` |
-| **P-103** | La cartera asigna `min(recibido, total)` sin restar los abonos de Facturación: la factura de instalación puede quedar con más asignado que su total | El excedente no llega a saldo a favor y la auditoría lo denuncia | 🟢 Baja | 📋 Pendiente · decisión: asignar sólo el faltante o rechazar con 422 |
+| **P-103** | La cartera asigna `min(recibido, total)` sin restar los abonos de Facturación: la factura de instalación puede quedar con más asignado que su total | El excedente no llega a saldo a favor y la auditoría lo denuncia | 🟢 Baja | ✅ Resuelta 2026-10-16 (§ 141): solo se asigna el faltante y, con abonos de Facturación, el exceso se rechaza con 422 |
 | **P-104** | `RouterController::destroy` suelta el `router_id` de las bajas con un `update()` masivo que no emite `ROUTER_CHANGED` | El feed no refleja ese cambio para clientes ya dados de baja (los vivos bloquean el borrado) | 🟢 Baja | 📋 Pendiente · emitir con `recordMany()` o declararlo fuera del feed |
 | **P-92** | La unidad del producto es texto libre (`m`, `metro`, `mts` conviven) y no hay catálogo de unidades; el resumen de cable de la orden reconoce una lista fija de unidades de longitud | Un producto en «mtrs.» o «rollo de 305 m» no suma en el cable calculado, aunque sí descuenta bien | 🟢 Baja | 🟡 **Parcial 2026-11-13 (bitácora § 126)**: catálogo de unidades por empresa (`inventory_units` + básicas) y el producto elige de él; renombrar unifica «mts» → «metro» en todos sus productos. **Falta** la magnitud: el catálogo no sabe qué unidad es de longitud y el cable calculado sigue con su lista fija; los productos viejos con unidad fuera del catálogo la conservan hasta que alguien la cambie |
 | **P-115** | Las líneas registradas **después de la firma** (§ 126) no las confirma el cliente: el acta firmada no las incluye y no se le envía nada | El cliente no tiene constancia de esos equipos o materiales; si los disputa, sólo queda el motivo escrito por quien los registró | 🟡 Media | 📋 Pendiente · aceptado conscientemente para destrabar las órdenes ya firmadas; candidato: anexo firmable o aviso por WhatsApp con la lista |
