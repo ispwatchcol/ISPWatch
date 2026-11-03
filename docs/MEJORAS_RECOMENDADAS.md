@@ -3429,6 +3429,21 @@ que no es lo mismo que una fila con los días vacíos. Hay que revisar antes qu�
 **Recomendación.** Revisar esos lectores y, si toleran el `NULL`, mandar `billing` solo con el
 interruptor encendido.
 
+### 📋 P-158 · El código no tiene formateador: Pint está instalado pero nadie lo corre
+
+Visto al instalar Laravel Boost (bitácora § 156). `laravel/pint` está en `require-dev`, pero no
+hay `pint.json` ni paso en el CI, y `vendor/bin/pint --test` falla en casi todo `app/`
+(espaciado de operadores, `! $x`, imports desordenados, líneas en blanco). Cada quien formatea
+a su manera, y un agente que «arregla el estilo» de un archivo mezcla cientos de líneas de
+formato con el cambio real. Por eso la guía `pint/core` de Boost está excluida en
+`config/boost.php`.
+
+**Recomendación.** Decidir en equipo si se adopta. Si sí: un `pint.json` con el preset
+elegido, **un solo PR** que formatee todo el repositorio sin otros cambios (y su hash en
+`.git-blame-ignore-revs`, para que `git blame` lo salte), un paso `pint --test` en el CI y
+quitar `pint/core` de las exclusiones de Boost. Mientras no se decida: no formatear archivos
+enteros en un PR de trabajo.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3627,6 +3642,7 @@ interruptor encendido.
 | **P-156** | El script del central no abría *Available From* de SSH/API ni respetaba `puerto_ssh`/`puerto_api` | Con el SSH restringido a las redes del ISP, el central no entraba aunque el firewall lo aceptara (Tocaima, 2026-12-09) | 🟡 Media | ✅ Resuelta 2026-12-10 (§ 155): el script suma la red del túnel y usa los puertos de la ficha |
 | **P-157** | «Nuevo router» crea la facturación aunque el interruptor esté apagado | *Editar router* abre con «Facturar este router» encendido y sin días | 🟢 Baja | 📋 Pendiente · revisar quién lee `billing_router_id = NULL` y mandar `billing` solo si está encendido |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
+| **P-158** | El código no sigue ningún formateador: Pint está en `require-dev` pero sin `pint.json` ni paso en el CI | Diffs de formato mezclados con cambios reales; la guía de Pint de Boost se tuvo que excluir | 🟢 Baja | 📋 Pendiente · decisión de equipo; si se adopta, un PR solo de formato + `pint --test` en CI |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |
