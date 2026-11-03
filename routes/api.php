@@ -24,6 +24,7 @@ use App\Http\Controllers\TicketSubjectController;
 use App\Http\Controllers\SupportTicketController;
 use App\Http\Controllers\SupportStaffOptionsController;
 use App\Http\Controllers\SupportCustomerController;
+use App\Http\Controllers\SupportReportController;
 use App\Http\Controllers\TicketEquipmentController;
 use App\Http\Controllers\TenantController;
 use App\Http\Controllers\SettingsController;
@@ -453,7 +454,14 @@ Route::middleware(['auth:sanctum', 'deny_api_clients', 'saas_active'])->group(fu
     // `ticket_close` y `ticket_export` a los roles `admin`/`staff`, así que los
     // demás reciben estas capacidades sólo si alguien se las marca. Los COBROS,
     // que no tenían permiso propio, estrenan `ticket_charge` con su backfill.
-    Route::get('/support/statistics', [SupportTicketController::class, 'statistics'])
+    //
+    // PR #7 · Tablero (mediana/P90/P95) y exportación CSV (portado en KAN-129
+    // desde 704cb65). Mismo permiso y mismos filtros (`TicketReportFilters`):
+    // lo que se ve y lo que se descarga salen del mismo conjunto. Antes del
+    // apiResource, o `support/export` casaría con `support/{support}`.
+    Route::get('/support/statistics', [SupportReportController::class, 'statistics'])
+        ->middleware('permission:ticket_export');
+    Route::get('/support/export', [SupportReportController::class, 'export'])
         ->middleware('permission:ticket_export');
 
     Route::post('/support/{id}/message', [SupportTicketController::class, 'addMessage'])
