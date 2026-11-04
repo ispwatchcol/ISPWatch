@@ -6,6 +6,7 @@ use App\Models\Router;
 use App\Models\Sectorial;
 use App\Models\SupportTicket;
 use App\Models\SupportTicketHistory;
+use App\Services\TicketIncidentService;
 use App\Support\TicketCatalogs;
 use App\Support\TicketMetrics;
 use App\Support\TicketReportFilters;
@@ -51,8 +52,10 @@ class SupportReportController extends Controller
     /** Estados en los que un ticket está HOY cerrado (no `duplicado`). */
     private const CERRADOS = [TicketWorkflow::CERRADO, TicketWorkflow::CLOSED];
 
-    public function __construct(private readonly TicketCatalogs $catalogs)
-    {
+    public function __construct(
+        private readonly TicketCatalogs $catalogs,
+        private readonly TicketIncidentService $incidentes,
+    ) {
     }
 
     /**
@@ -130,6 +133,15 @@ class SupportReportController extends Controller
             ];
         }
 
+        // PR #6 · § 17: «incidentes reales, contactos asociados» y
+        // «reincidencia a 7, 30 y 90 días».
+        $idDe = fn (string $code) => $this->catalogs->id(TicketCatalogs::STATUS, $code);
+        $incidentes = [
+            'mass_incidents'     => (clone $baseQuery)->where('modality', SupportTicket::MODALITY_MASIVO)->count(),
+            'associated_tickets' => (clone $baseQuery)->whereNotNull('parent_ticket_id')->count(),
+            'duplicates'         => (clone $baseQuery)->where('status_id', $idDe(TicketWorkflow::DUPLICADO))->count(),
+        ];
+
         $recentTickets = (clone $baseQuery)->with(['user', 'staff'])
             ->orderBy('created_at', 'desc')
             ->limit(10)
@@ -143,6 +155,8 @@ class SupportReportController extends Controller
             'avg_resolution_time' => $avgResolutionTime,
             'resolution_time'     => $resolucion,
             'closure_time'        => $cierre,
+            'incidents'           => $incidentes,
+            'recurrence'          => $this->incidentes->tasaDeReincidencia($baseQuery),
             'by_priority'         => $distribucion('priority_id', TicketCatalogs::PRIORITY, 'priority'),
             'by_status'           => $this->porEstadoSegunModo(
                 $distribucion('status_id', TicketCatalogs::STATUS, 'status'),
@@ -221,6 +235,8 @@ class SupportReportController extends Controller
             'Horas hasta solución', 'Solución medida por', 'Horas hasta cierre',
             'Horas en espera', 'Reaperturas',
             'Intervenciones', 'Sin cobro', 'Motivo sin cobro',
+            // PR #6 · el vínculo con otro ticket, por número.
+            'Modalidad', 'Incidente padre', 'Duplicado de',
         );
 
         $nombreArchivo = 'tickets-' . Carbon::now($zona)->format('Y-m-d') . '.csv';
@@ -281,6 +297,9 @@ class SupportReportController extends Controller
                 $t->interventions_count,
                 $t->no_charge ? 'Sí' : 'No',
                 $this->csvText($t->no_charge_reason),
+                $t->esMasivo() ? 'Masivo' : 'Individual',
+                $t->parent_ticket_id ?? '',
+                $t->duplicate_of_id ?? '',
             );
 
             return $fila;
