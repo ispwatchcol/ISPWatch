@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Support\InstallmentPlan;
 use App\Billing\FirstInvoicePolicy;
 use App\Billing\MonthlyInvoiceAlreadyExists;
+use App\Exceptions\PaymentRequestKeyMismatchException;
+use App\Exceptions\PossibleDuplicatePaymentException;
 use App\Mail\InvoiceCreatedMail;
 use App\Models\Billing;
 use App\Models\BillingActionLog;
@@ -25,6 +27,7 @@ use App\Models\Tenant;
 use App\Support\ReconnectionOutcome;
 use Carbon\Carbon;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -1725,7 +1728,294 @@ class BillingService
         }
     }
 
-    public function registerPayment(array $data): Payment
+    /**
+     * Ventana del aviso de pago repetido cuando NINGUNO de los dos pagos trae
+     * referencia (KAN-128 · P-54).
+     *
+     * Con referencia, dos pagos del mismo cliente, monto, fecha y comprobante
+     * son el mismo dinero, pase el tiempo que pase entre ellos. Sin referencia
+     * no hay nada que los distinga de dos pagos legítimos iguales (el cliente
+     * que paga dos meses en dos recibos), así que sólo se avisa cuando el
+     * segundo llega poco después del primero. Esa es la marca del reintento
+     * tras un 504, que pasa en segundos o minutos. Diez minutos cubren al cajero
+     * que esperó, recargó y volvió a cobrar, sin volver el aviso ruido para el
+     * resto del día.
+     */
+    public const DUPLICATE_WINDOW_MINUTES = 10;
+
+    /**
+     * Registra un pago UNA sola vez por clave de idempotencia
+     * (`client_request_id`), con el aviso de posible duplicado delante.
+     *
+     * Es el patrón de InventoryLedger::once(), en este orden:
+     *
+     *  1. Repetición. Si la clave ya existe en el tenant, se devuelve ese pago
+     *     sin fila nueva y sin reconexión. Si los datos no coinciden, la clave
+     *     es de OTRO pago y se rechaza (PaymentRequestKeyMismatchException).
+     *  2. Aviso. Si hay un pago parecido (findPossibleDuplicatePayment) y el
+     *     cajero no confirmó, se lanza PossibleDuplicatePaymentException. Va
+     *     DESPUÉS de 1 para que el reintento de un pago que sí entró nunca
+     *     reciba un aviso sobre sí mismo.
+     *  3. Escritura. Si otra petición con la misma clave ganó la carrera entre
+     *     1 y 3, el índice único rechaza ésta: se revierte su transacción
+     *     entera (también las asignaciones) y se devuelve el pago ganador. La
+     *     garantía es el índice, no la consulta de 1.
+     *
+     * Sin clave (clientes viejos) se saltan 1 y la carrera; el aviso sigue.
+     *
+     * El tenant de `$data` tiene que venir ya sellado desde la sesión: todas
+     * las búsquedas se acotan a él, así que una clave de otro ISP no existe
+     * para esta llamada.
+     *
+     * @return array{0: Payment, 1: bool}  [pago, true si se creó en esta llamada]
+     *
+     * @throws PossibleDuplicatePaymentException
+     * @throws PaymentRequestKeyMismatchException
+     * @throws \InvalidArgumentException
+     */
+    public function registerPaymentOnce(array $data, bool $confirmDuplicate = false): array
+    {
+        $tenantId  = !empty($data['tenant_id']) ? (int) $data['tenant_id'] : null;
+        $requestId = trim((string) ($data['client_request_id'] ?? ''));
+        $requestId = $requestId !== '' && $tenantId ? $requestId : null;
+
+        $data['client_request_id'] = $requestId;
+
+        if ($requestId !== null) {
+            $existing = $this->findPaymentByRequestId($tenantId, $requestId);
+
+            if ($existing) {
+                return [$this->assertSameRequest($existing, $data), false];
+            }
+        }
+
+        $previous = $this->findPossibleDuplicatePayment($data);
+
+        if ($previous && !$confirmDuplicate) {
+            throw new PossibleDuplicatePaymentException($previous);
+        }
+
+        try {
+            return [$this->registerPayment($data, $previous), true];
+        } catch (UniqueConstraintViolationException $e) {
+            $winner = $requestId !== null ? $this->findPaymentByRequestId($tenantId, $requestId) : null;
+
+            if (!$winner) {
+                throw $e;
+            }
+
+            return [$this->assertSameRequest($winner, $data), false];
+        }
+    }
+
+    /**
+     * Pago ya registrado con esta clave en este tenant, si lo hay.
+     *
+     * Sin el scope global y con el tenant explícito, igual que el ledger: la
+     * respuesta no puede depender de quién esté autenticado.
+     */
+    private function findPaymentByRequestId(int $tenantId, string $requestId): ?Payment
+    {
+        return Payment::withoutTenantScope()
+            ->where('tenant_id', $tenantId)
+            ->where('client_request_id', $requestId)
+            ->first();
+    }
+
+    /**
+     * La repetición tiene que ser del MISMO pago: cliente, monto, fecha,
+     * referencia y forma de pago. Si algo cambió, no es un reintento.
+     *
+     * @throws PaymentRequestKeyMismatchException
+     */
+    private function assertSameRequest(Payment $existing, array $data): Payment
+    {
+        // Mismo criterio que resolvePaymentMethod(): por id si viene, si no por
+        // el texto (vacío = 'cash').
+        $methodText = trim((string) ($data['method'] ?? ''));
+        $sameMethod = !empty($data['payment_method_id'])
+            ? (int) $data['payment_method_id'] === (int) $existing->payment_method_id
+            : $this->normalizeText($methodText !== '' ? $methodText : 'cash') === $this->normalizeText($existing->method);
+
+        $same = (int) $existing->customer_id === (int) ($data['customer_id'] ?? 0)
+            && abs(round((float) $existing->amount, 2) - round((float) ($data['amount'] ?? 0), 2)) < 0.005
+            && $existing->payment_date?->toDateString() === $this->dateOrNull($data['payment_date'] ?? null)
+            && $this->normalizeText($existing->reference) === $this->normalizeText($data['reference'] ?? null)
+            && $sameMethod;
+
+        if (!$same) {
+            throw new PaymentRequestKeyMismatchException($existing);
+        }
+
+        return $existing;
+    }
+
+    /**
+     * ¿Hay ya un pago que parece el mismo dinero? (KAN-128 · P-54)
+     *
+     * Mismo tenant, cliente, monto y fecha de pago, en estado `completed`, y
+     * además:
+     *  - la misma referencia no vacía (sin espacios en los extremos y sin
+     *    distinguir mayúsculas), o
+     *  - ninguno de los dos con referencia, y el anterior creado hace menos de
+     *    DUPLICATE_WINDOW_MINUTES.
+     *
+     * Se excluye el pago con la misma clave de idempotencia: ese no es un
+     * duplicado, es éste mismo. Si se cuela entre la búsqueda por clave y este
+     * punto, lo resuelve el índice único en la escritura, no un 409 falso.
+     *
+     * NO es atómico, y es deliberado. Dos pagos idénticos con claves distintas
+     * enviados a la vez pueden pasar los dos esta consulta y entrar los dos. Es
+     * un aviso para el cajero, no una restricción del modelo de datos: dos pagos
+     * iguales pueden ser legítimos. La garantía dura contra el reenvío es la
+     * clave.
+     */
+    public function findPossibleDuplicatePayment(array $data): ?Payment
+    {
+        $tenantId = !empty($data['tenant_id']) ? (int) $data['tenant_id'] : null;
+        $date     = $this->dateOrNull($data['payment_date'] ?? null);
+
+        if (!$tenantId || empty($data['customer_id']) || !isset($data['amount']) || $date === null) {
+            return null;
+        }
+
+        $reference = $this->normalizeText($data['reference'] ?? null);
+        $requestId = $data['client_request_id'] ?? null;
+
+        $query = Payment::withoutTenantScope()
+            ->where('tenant_id', $tenantId)
+            ->where('customer_id', (int) $data['customer_id'])
+            ->where('status', 'completed')
+            ->where('amount', round((float) $data['amount'], 2))
+            ->whereDate('payment_date', $date);
+
+        if ($requestId) {
+            $query->where(fn ($q) => $q->whereNull('client_request_id')
+                ->orWhere('client_request_id', '!=', $requestId));
+        }
+
+        if ($reference !== '') {
+            $query->whereRaw('LOWER(TRIM(reference)) = ?', [$reference]);
+        } else {
+            $query->whereRaw("TRIM(COALESCE(reference, '')) = ''")
+                ->where('created_at', '>=', now()->subMinutes(self::DUPLICATE_WINDOW_MINUTES));
+        }
+
+        return $query->with('creator:id,name,user_name,user_lastname')
+            ->latest('id')
+            ->first();
+    }
+
+    /**
+     * Estado de reconexión de un pago YA registrado, para responder a un
+     * reintento (KAN-128). Sólo lectura: ni red, ni SSH, ni escrituras.
+     *
+     * La petición original pudo terminar o seguir corriendo (el 504 la corta
+     * para el navegador, no en el servidor). Por eso se leen tres fuentes:
+     *
+     *  1. Lo que dejó la petición original: la entrada `payment.reconnection`
+     *     de ESTE pago en audit_logs, con su `outcome` y su `correlation_id`.
+     *     Se escribe al terminar la reconexión y sólo si el cliente estaba
+     *     cortado.
+     *  2. Lo que pasó después: si esa reconexión quedó pendiente y un
+     *     reintento ya la resolvió, `pendingReconnectionFor()` ya no la
+     *     devuelve, y no se vuelve a gritar un problema cerrado.
+     *  3. El perfil: sin entrada de bitácora y con el cliente todavía cortado,
+     *     o sigue debiendo o la reconexión original aún no termina. Se dice
+     *     así, sin inventar un desenlace.
+     *
+     * Misma forma que reactivateIfCleared() más `original_correlation_id`.
+     */
+    public function reconnectionSnapshotFor(Payment $payment): array
+    {
+        $customerId = (int) $payment->customer_id;
+
+        $result = array_merge([
+            'was_suspended'           => false,
+            'reactivated'             => false,
+            'router_ok'               => false,
+            'log_id'                  => null,
+            'original_correlation_id' => null,
+        ], ReconnectionOutcome::describe(ReconnectionOutcome::NO_APLICA));
+
+        $audit = \App\Models\AuditLog::withoutTenantScope()
+            ->where('tenant_id', $payment->tenant_id)
+            ->where('action', 'payment.reconnection')
+            ->where('model_type', Payment::class)
+            ->where('model_id', $payment->id)
+            ->latest('id')
+            ->first();
+
+        $profile = CustomerProfile::where('user_id', $customerId)->first();
+        $cutNow  = $profile && ($profile->status === false || (string) $profile->service_status === 'suspendido');
+        $pending = SuspensionActionLog::pendingReconnectionFor($customerId);
+
+        if ($audit) {
+            $values  = (array) $audit->new_values;
+            $outcome = $values['outcome'] ?? null;
+
+            $result['was_suspended']           = true;
+            $result['reactivated']             = (bool) ($values['db_reactivated'] ?? false);
+            $result['original_correlation_id'] = $values['correlation_id'] ?? null;
+
+            if (ReconnectionOutcome::isPending($outcome)) {
+                // Lo vigente manda: si ya no hay pendiente, la resolvió un reintento.
+                $outcome = $pending ? $pending->outcome : ReconnectionOutcome::YA_REACTIVADO;
+            }
+
+            $result = array_merge($result, ReconnectionOutcome::describe($outcome));
+            $result['router_ok'] = in_array($result['outcome'], [
+                ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE,
+                ReconnectionOutcome::YA_REACTIVADO,
+            ], true);
+
+            if (!$result['reactivated'] && $cutNow && !$result['pending']) {
+                $result['message'] = 'El cliente sigue suspendido: aún tiene facturas vencidas sin pagar.';
+            }
+        } elseif ($pending) {
+            $result['was_suspended'] = true;
+            $result = array_merge($result, ReconnectionOutcome::describe($pending->outcome));
+        } elseif ($cutNow) {
+            $result['was_suspended'] = true;
+            $result['message'] = 'El cliente todavía figura suspendido y la reconexión de este pago '
+                . 'no tiene resultado todavía: o le quedan facturas vencidas, o la reconexión '
+                . 'sigue en curso.';
+            $result['action'] = 'Revisa el estado del servicio en la ficha del cliente en unos minutos.';
+        }
+
+        $result['log_id'] = $result['pending'] ? $pending?->id : null;
+
+        return $result;
+    }
+
+    private function normalizeText(?string $value): string
+    {
+        return mb_strtolower(trim((string) $value));
+    }
+
+    private function dateOrNull(mixed $value): ?string
+    {
+        if ($value === null || $value === '') {
+            return null;
+        }
+
+        try {
+            return Carbon::parse($value)->toDateString();
+        } catch (\Throwable) {
+            return null;
+        }
+    }
+
+    /**
+     * @param Payment|null $confirmedDuplicateOf  Pago anterior que el cajero vio
+     *        en el aviso de duplicado y decidió no tomar como el mismo dinero
+     *        (KAN-128). La auditoría queda dentro de la transacción del pago:
+     *        si la petición se corta después, durante la reconexión, el rastro
+     *        no se pierde. Es un parámetro y no una clave de `$data` porque
+     *        `$data` trae el cuerpo de la petición, y nadie debe poder fabricar
+     *        esa entrada desde el navegador.
+     */
+    public function registerPayment(array $data, ?Payment $confirmedDuplicateOf = null): Payment
     {
         // KAN-110 · Defensa en profundidad.
         //
@@ -1739,7 +2029,7 @@ class BillingService
         // la convierte en 422, que es lo que es — un dato invalido.
         $this->exigirClienteDelTenant($data['tenant_id'] ?? null, $data['customer_id'] ?? null);
 
-        $payment = DB::transaction(function () use ($data) {
+        $payment = DB::transaction(function () use ($data, $confirmedDuplicateOf) {
             $method = $this->resolvePaymentMethod(
                 $data['tenant_id'] ?? null,
                 $data['payment_method_id'] ?? null,
@@ -1757,7 +2047,12 @@ class BillingService
                 'notes' => $data['notes'] ?? null,
                 'status' => 'completed',
                 'created_by' => $data['created_by'] ?? null,
+                'client_request_id' => $data['client_request_id'] ?? null,
             ]);
+
+            if ($confirmedDuplicateOf) {
+                $this->auditConfirmedDuplicate($payment, $confirmedDuplicateOf, $data);
+            }
 
             // Allocate payment to open invoices (oldest first)
             $this->allocatePayment($payment, $data['allocations'] ?? null);
@@ -1784,6 +2079,35 @@ class BillingService
         $this->auditReconnectionAfterPayment($payment, $data);
 
         return $payment;
+    }
+
+    /**
+     * El cajero vio el aviso de pago repetido y registró igual (KAN-128).
+     *
+     * Sin try/catch a propósito, al revés que la bitácora de reconexión: esta
+     * entrada es la única constancia de que un duplicado aparente se registró a
+     * sabiendas. Si no se puede escribir, el pago tampoco entra (misma
+     * transacción) y el cajero ve el error.
+     */
+    private function auditConfirmedDuplicate(Payment $payment, Payment $previous, array $data): void
+    {
+        \App\Models\AuditLog::log([
+            'tenant_id'   => $payment->tenant_id,
+            'user_id'     => $data['created_by'] ?? null,
+            'action'      => 'payment.duplicate_confirmed',
+            'model_type'  => Payment::class,
+            'model_id'    => $payment->id,
+            'new_values'  => [
+                'previous_payment_id' => $previous->id,
+                'customer_id'         => $payment->customer_id,
+                'amount'              => $payment->amount,
+                'payment_date'        => $payment->payment_date?->toDateString(),
+                'reference'           => $payment->reference,
+                'correlation_id'      => $data['correlation_id'] ?? null,
+                'client_request_id'   => $payment->client_request_id,
+            ],
+            'description' => "Pago registrado pese al aviso de posible duplicado del pago #{$previous->id}.",
+        ]);
     }
 
     /**
