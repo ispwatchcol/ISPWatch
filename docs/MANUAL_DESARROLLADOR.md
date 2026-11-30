@@ -1641,6 +1641,22 @@ El backend aislado necesita un tenant, `admin_demo` con rol `*` («Laura Caja» 
 también pasa por ese modal. Se corre como el de abajo (`WAIT_MS=30000` con `php -S`). Cada
 corrida usa referencias nuevas, así que se puede repetir sobre la misma base.
 
+**Recorrido de navegador del rescate de facturación (§ 142).** `tests/Browser/rescate-facturacion.mjs`
+recorre la cartera de una orden con un abono previo en Facturación: subir «Valor recibido» por
+encima de lo que falta da el rechazo de P-103 bajo el campo, y volver al faltante guarda. A
+diferencia de los demás, es **autocontenido**:
+- crea un SQLite desechable en el temporal y lo migra;
+- siembra con `tests/Browser/rescate-facturacion.seed.php`, que se niega a correr fuera de
+  ese SQLite;
+- genera en cada corrida un administrador de prueba con contraseña aleatoria;
+- levanta `php -S` en 127.0.0.1.
+
+No pide credenciales ni toca `.env`. Solo necesita el frontend compilado sin las URL de
+producción (`ASSET_URL= VITE_API_URL= npx vite build`) y se corre con
+`node tests/Browser/rescate-facturacion.mjs`. Deja las capturas en
+`storage/app/e2e/rescate-facturacion/`. En Windows, el `php` de Herd es un `.bat`: el script
+resuelve el `php.exe` real con `PHP_BINARY`, o con `PHP_BIN` si se lo das.
+
 **Recorrido de navegador del material por cantidad.** `tests/Browser/material-por-cantidad.mjs`
 recorre por pantalla *Ingresar al inventario* (crea «Fibra drop» ahí mismo, entran 100 m, y un
 modelo con dos ONU de una vez), la redirección de `/inventory/create`, la entrega con origen y

@@ -11987,3 +11987,77 @@ queda guardada. Contra el código de § 116, los dos casos nuevos del servicio f
 **Efecto en datos viejos.** Una factura de instalación que hoy ya está sobreasignada (por el
 defecto anterior) da 422 al volver a guardar su cartera con un valor recibido mayor que el
 disponible. Es intencional: obliga a corregir el valor en vez de perpetuar el descuadre.
+
+---
+
+## 142. Rescate R1 de `develop`: la corrida resiliente y la cartera de P-103 llegan a `main` (KAN-129) — 2026-11-30
+
+**Contexto.** Entre octubre y noviembre se trabajó en `develop`, que nunca se integró a `main` y
+se borró de GitHub (respaldo: `backup/develop-cno`, 01d8ad3; base común con `main`: b258478,
+#337). Esta entrega (R1) porta **solo** dos arreglos de facturación; R2 (tickets/CNO) y R3
+(flujo `develop`, Boost, skills) van aparte.
+
+| Commit en `develop` | Qué hace | En `main` |
+|---|---|---|
+| `c7b8f6a` (PR #302) | La corrida mensual sigue aunque falle un cliente o un router | § 140 |
+| `223615b` (PR #332) | La cartera solo cubre lo que la factura todavía debe (P-103) | § 141 |
+
+**Estrategia.** `git cherry-pick -x` de los dos, en orden: el código entró **sin conflictos** y
+conserva autoría, fecha y el hash original. Solo chocaron la bitácora y MEJORAS.
+
+**Qué ya estaba en `main`.**
+
+- **#300 no se solapa: es el padre de `c7b8f6a`.** `c7b8f6a^` es el merge de #300 (f97c577):
+  `MonthlyInvoiceAlreadyExists`, `withMonthlyInvoiceLock()` y la puerta única de la
+  mensualidad ya estaban, y la corrida resiliente se apoya en ellos.
+- **#301 es hermano** (salió del mismo #300 el mismo 2-oct). En código toca otras líneas
+  (candados del planificador, hora de `auditMonthlyBilling`). Lo que sí chocó fue la
+  **numeración**: los dos usaban el § 89 y P-87…P-90.
+- **KAN-128** (§ 139) cambia `registerPayment*`; la corrida y `markActionLog*` están en otras
+  zonas de `BillingService`. El diff de `registerPayment*` contra `main` es vacío.
+- Ninguno de los dos commits trae migración: `billing_action_logs.action` es `varchar(64)` sin
+  CHECK, y `generate_additional_only_invoice` entra tal cual.
+
+**Renumeración** (siguiente libre de cada serie en `main`, sin huecos):
+
+| En `develop` | En `main` |
+|---|---|
+| Bitácora § 89 (corrida resiliente) | § 140 |
+| Bitácora § 118 (P-103) | § 141 |
+| MEJORAS P-87, P-88, P-89, P-90 de `c7b8f6a` | P-129, P-130, P-131, P-132 |
+| Trampa #67 de MANUAL_DESARROLLADOR | #70 |
+
+Del lado de `develop` se descartaron las entradas ajenas a estos commits que venían en el
+contexto del conflicto: el § 117 (flujo `develop`), su P-104 y su P-105…P-108 (los mismos
+cuatro de `c7b8f6a` renumerados allá).
+
+**Código de salida y planificador.** Desde § 140, `billing:generate-monthly` sale con 1 si
+falló un cliente o un router. Se revisó qué cuelga de ese comando en `main`: solo
+`hourly()->withoutOverlapping(55)`. No hay `onFailure`, `emailOutputOnFailure` ni
+`pingOnFailure`. Con salida 1, el planificador de Laravel:
+
+1. reporta `Scheduled command [...] failed with exit code [1]` al manejador de excepciones,
+   o sea, al log;
+2. emite `ScheduledTaskFailed`, que nadie escucha;
+3. suelta el candado igual que con salida 0.
+
+El latido (`system:heartbeat`, Healthchecks, `/health`) es otro comando y no lee esa salida. Una
+corrida parcial **no** se confunde con un planificador caído. Lo que sí hace: un cliente que
+falla siempre produce esa línea de error en cada hora (P-134).
+
+**Pruebas.**
+
+- `MonthlyRunResilienceTest` (7) e `InstallationPaymentOwnershipTest` (8) pasan sobre `main`.
+- `BillingRescueCoexistenceTest` (2, nuevo):
+  - una corrida con un cliente que lanza → los demás, de dos routers, se facturan, queda la
+    fila `failed` y el comando sale con 1; la hora siguiente lo recupera sin duplicar;
+  - un abono de Facturación **reenviado** por la vía de KAN-128 (`replayed`, sin segunda
+    asignación) → la cartera solo cubre su faltante y el exceso da 422 por la API, con la
+    orden intacta y la auditoría de libros limpia.
+
+  Contra el código de `main`, los dos fallan.
+- Recorrido de navegador `tests/Browser/rescate-facturacion.mjs`. Es autocontenido: SQLite
+  desechable, siembra propia y un administrador de prueba con contraseña aleatoria por
+  corrida.
+
+**Despliegue.** Sin migraciones. No desplegar en las horas previas a una corrida mensual.
