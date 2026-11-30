@@ -11774,3 +11774,101 @@ dice su rol.
 ### Versión 1.5.0
 
 Función nueva (Mis equipos) y regla de visibilidad compatible: **1.5.0**.
+
+---
+
+## 139. Un pago reenviado no entra dos veces, y el repetido avisa (KAN-128 · P-54, parte A) — 2026-11-30
+
+### El problema
+
+Registrar un pago sobre un cliente cortado confirma la transacción del pago y **después** abre la
+reconexión SSH dentro de la misma petición (`registerPayment` → `reactivateIfCleared`). Si el
+router tarda, el gateway devuelve 504 aunque el pago ya entró. El cajero cree que no entró y lo
+cobra otra vez, y hasta hoy dos pagos idénticos entraban sin una sola advertencia. P-54 lo
+dejó anotado en el § 74 como «la red de seguridad que falta pase lo que pase».
+
+La tarjeta se partió en dos. **Esta es la parte A**: que el reintento no cuente el dinero dos
+veces. La parte B, acotar el tiempo del SSH, es otra sesión y sigue pendiente.
+
+### Qué se hizo
+
+- **`payments.client_request_id`** varchar(64), nulable, con **UK `(tenant_id,
+  client_request_id)`** (`2026_11_30_000001`, sólo aditiva). Es el patrón de las líneas de
+  equipo del § 111, reusado tal cual: columna, índice y nombre de campo.
+- **`BillingService::registerPaymentOnce()`**, con la forma de `InventoryLedger::once()`, en este
+  orden: (1) si la clave existe en el tenant de la sesión, devuelve ese pago; si llega con otros
+  datos, `PaymentRequestKeyMismatchException`. (2) Aviso de duplicado
+  (`findPossibleDuplicatePayment`): `PossibleDuplicatePaymentException`. (3) `registerPayment()`
+  con `catch (UniqueConstraintViolationException)`, que vuelve a buscar y devuelve el ganador.
+- **Controlador.** 201 igual que antes más `replayed: false`; 200 `replayed: true` sin fila
+  nueva ni reconexión; 409 `possible_duplicate` con `existing`; 422 `request_key_mismatch`.
+- **`reconnectionSnapshotFor()`.** En la repetición, `reactivation` no va vacío: se arma
+  **sin red ni SSH** desde la entrada `payment.reconnection` de ese pago en `audit_logs` (que
+  lleva el `correlation_id` original), cruzada con `pendingReconnectionFor()` y el perfil.
+  `can_retry` sigue la regla del 201.
+- **`confirm_duplicate`.** `registerPayment()` recibe el pago anterior como **parámetro**, no
+  como clave de `$data`, y escribe `payment.duplicate_confirmed` **dentro de su transacción**.
+- **Pantalla.**
+  - La clave nace al abrir el formulario.
+  - Ante un 504 o un corte de red no se limpia nada y el aviso dice que repetir es seguro.
+  - Editar monto, fecha, referencia o forma de pago con la clave ya enviada, o cambiar de
+    cliente, cambia la clave.
+  - El 409 abre «Posible pago repetido» con monto, fecha, referencia, quién y cuándo, y los
+    botones «No registrar» y «Registrar de todas formas».
+  - `newRequestKey()` pasa a `utils/requestKey.js` y `materialQuantity.js` lo reexporta.
+
+### Decisiones
+
+| Decisión | Por qué |
+|---|---|
+| `varchar(64)`, no `uuid` nativo | Es el patrón existente. Además, fuera de un contexto seguro (http en la LAN) `newRequestKey()` no genera un UUID válido, y una columna `uuid` de PostgreSQL lo rechazaría con un 500 |
+| Primero la repetición, después el aviso | Si no, el reintento de un pago que sí entró recibiría un 409 **sobre sí mismo**. El aviso además excluye el pago con la misma clave: si se cuela entre las dos consultas, lo resuelve el índice, no un 409 falso |
+| La carrera la gana el índice, no la consulta | Dos peticiones con la misma clave pasan las dos la búsqueda; sólo una inserta. La otra revierte su transacción **entera** (también las asignaciones) y responde con la ganadora |
+| Clave reusada con otros datos → 422, nunca `replayed` | Devolver el pago viejo como si fuera el que el cajero acaba de digitar le haría creer que entró otra cosa |
+| Referencia comparada sin espacios en los extremos y sin mayúsculas; «sin referencia» = ninguno de los dos la tiene | Un comprobante nuevo contra un pago sin comprobante no es el mismo dinero |
+| Ventana de 10 min sólo sin referencia (`DUPLICATE_WINDOW_MINUTES`) | El reintento tras un 504 llega en segundos o minutos. Sin comprobante, dos pagos iguales en días distintos suelen ser legítimos |
+| La forma de pago no entra en la regla del aviso | Así lo pide la tarjeta. Dos pruebas de `PaymentMethodLinkTest` registraban dos pagos iguales sin referencia que sólo cambiaban la forma de pago, y ahora el segundo lleva su propia referencia; lo que prueban (el enlace) no cambió |
+| El estado de reconexión de la repetición sale de `audit_logs` | `suspension_action_logs` no tiene `correlation_id`, y añadírselo tocaba el camino SSH (parte B). La entrada `payment.reconnection` se busca por `model_id` y lleva el `correlation_id` original. Mientras la reconexión original no termine, el resumen dice «sin resultado todavía» y no ofrece reintento, salvo que haya una pendiente vigente |
+| La auditoría del duplicado confirmado va dentro de la transacción y sin `try/catch` | Es la única constancia de un duplicado registrado a sabiendas: o entran los dos o ninguno |
+
+### Deuda aceptada a conciencia
+
+- **El aviso de duplicado no es atómico.** Dos pagos idénticos con claves distintas enviados a
+  la vez pueden entrar los dos. Es un aviso y no una restricción; la garantía dura la da la
+  clave. Anotado en P-54 y en API_REFERENCE.
+- **Sin clave no hay protección contra el reenvío**, sólo el aviso. Los clientes de la API que
+  no la mandan siguen como antes.
+
+### Pruebas
+
+- `tests/Feature/Billing/PaymentIdempotencyTest.php` (17):
+  - repetición: 1 fila, 1 asignación y `reactivateIfCleared` espiado una sola vez;
+  - reconexión pendiente leída sin escribir nada, con `can_retry` por la regla del 201;
+  - una pendiente ya resuelta se informa como `ya_reactivado`, y un cliente no cortado como `no_aplica`;
+  - referencia normalizada al repetir, y el reintento con referencia no recibe 409;
+  - reintento de «Registrar de todas formas» sin duplicar la auditoría;
+  - clave reusada con otro monto, fecha, cliente, referencia o forma de pago da 422 y 1 fila;
+  - la clave de otro tenant no se devuelve;
+  - **la carrera perdida**: un `DB::listen` inserta la fila rival justo después de la búsqueda,
+    el índice rechaza la escritura y responde el ganador;
+  - el índice en el motor;
+  - sin clave, como hoy.
+- `tests/Feature/Billing/PossibleDuplicatePaymentTest.php` (14): misma referencia (normalizada
+  y horas después), ventana sin referencia en 9:59 y 10:01, otro monto, cliente, fecha o
+  referencia, pago anulado, otro tenant, sin clave, y `confirm_duplicate` con su auditoría. La
+  auditoría no se puede fabricar desde el cuerpo.
+- `tests/Feature/Billing/PaymentIdempotencyPostgresTest.php`: la carrera **real** con dos
+  procesos sobre PostgreSQL (`tests/Support/Concurrency/payment_writer.php`). A registra y
+  retiene la transacción; B queda esperando en el índice y devuelve el pago de A. Sólo corre en
+  el job de PostgreSQL del CI.
+- Suite completa: **2172 pasan, 9 omitidas** (base: 2141 pasan, 8 omitidas). La omitida nueva
+  es la de PostgreSQL, que en SQLite se salta.
+- Recorrido de navegador `tests/Browser/pago-repetido.mjs` (9 pasos, backend SQLite aislado):
+  pago normal, aviso, «No registrar» sin crear nada, «Registrar de todas formas», respuesta
+  perdida (`Fetch.failRequest`) con el botón bloqueado en vuelo y reintento que devuelve «ya
+  estaba registrado» (+1, no +2), y el monto corregido tras el 504 que entra como pago nuevo.
+
+### Lo que sigue abierto
+
+La parte B de P-54: con un router lento el 504 sigue ocurriendo. Ahora es inofensivo para el
+dinero, pero el cajero sigue sin ver el desenlace de la reconexión en ese momento.

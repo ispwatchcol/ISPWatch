@@ -787,7 +787,27 @@ igual que en `invoices` —, `amount` numeric(15,2),
 `payment_date` date, `method` (default `cash`), `payment_method_id` (FK → `payment_methods.id`,
 **SET NULL**, nullable — KAN-109), `reference`, `notes`,
 `status` CHECK `completed`\|`void`, `created_by` (FK → `users.id`, quién registró el pago),
-`installation_id` (FK → `customer_installations.id`, **SET NULL**, nullable — KAN-124).
+`installation_id` (FK → `customer_installations.id`, **SET NULL**, nullable — KAN-124),
+`client_request_id` varchar(64), nullable — KAN-128, **UK** `(tenant_id, client_request_id)`.
+
+> **`client_request_id`: clave de idempotencia del recaudo (KAN-128, 2026-11-30, migración
+> `2026_11_30_000001`).** La genera *Registrar Recaudo* al abrir el formulario y la reenvía igual
+> en cada reintento. Si la clave ya existe en el tenant, `POST /billing/payments` devuelve ese pago
+> (`replayed`) en vez de crear otro: un 504 durante la reconexión ya no se convierte en dinero
+> contado dos veces. La garantía ante dos peticiones simultáneas es el índice único
+> `payments_client_request_unique`, no una consulta previa: la petición que pierde revierte su
+> transacción entera (también las asignaciones) y responde con el pago ganador. Es el mismo diseño
+> que `installation_equipment` y `ticket_equipment` (migración `2026_10_10_000002`).
+> `varchar(64)` y no `uuid`: fuera de un contexto seguro (http en la LAN) el navegador no tiene
+> `crypto.randomUUID`, y la clave de respaldo no es un UUID válido. Nulable: los pagos anteriores
+> y los clientes de la API que no la mandan quedan en `NULL`, y varios `NULL` no chocan en el
+> índice único. La migración es sólo aditiva; `down()` quita índice y columna.
+>
+> SQL en PostgreSQL:
+> ```sql
+> alter table "payments" add column "client_request_id" varchar(64) null;
+> alter table "payments" add constraint "payments_client_request_unique" unique ("tenant_id", "client_request_id");
+> ```
 
 > **`installation_id`: el pago de la cartera (KAN-124, 2026-10-16).** Marca el pago que creó la
 > cartera de una orden de instalación. `InstallationBillingService::syncPayment()` sólo crea,
@@ -1836,6 +1856,7 @@ Agregado permanente.
 | `customer_profile_ip_user_router_unique` | `customer_profile` | **parcial**: `(router_id, ip_user)` `WHERE ip_user IS NOT NULL AND <> '' AND router_id IS NOT NULL` | Dos clientes del mismo router no comparten IP (KAN-118). Antes sólo lo validaba la aplicación; una carrera entre dos guardados podía duplicarla. La misma IP sí puede repetirse en otro router. La migración aborta listando los duplicados si los hay |
 | `inventory_device_tenant_serial_ci_unique` | `inventory_device` | **parcial y funcional**: `(tenant_id, LOWER(serial))` `WHERE serial IS NOT NULL AND <> ''` | `SN-001` y `sn-001` son el mismo equipo (KAN-100 · P-44). Funcional porque `=` distingue mayúsculas en PostgreSQL; parcial porque un rollo de cable no tiene serial |
 | `inventory_device_tenant_mac_ci_unique` | `inventory_device` | **parcial y funcional**: `(tenant_id, LOWER(mac))` `WHERE mac IS NOT NULL AND <> ''` | Igual que el anterior, para la MAC |
+| `payments_client_request_unique` | `payments` | `(tenant_id, client_request_id)` | Un reenvío del mismo formulario de recaudo (504, doble clic) no crea un segundo pago (KAN-128). Es la garantía ante dos peticiones simultáneas: la que pierde revierte y responde con el pago ganador. Admite varios `NULL` (pagos sin clave) |
 | `router_name_tenant_id_unique` | `router` | `(name, tenant_id)` | |
 | `sectorial_name_tenant_id_unique` | `sectorial` | `(name, tenant_id)` | |
 | `service_plan_name_tenant_id_unique` | `service_plan` | `(name, tenant_id)` | |
@@ -1867,7 +1888,7 @@ Agregado permanente.
 | `expenses` | `expense_date`, `status`, `tenant_id`, `(tenant_id, expense_date)` |
 | `invoices` | `(customer_id, status)`, `(tenant_id, period_start)`, `(tenant_id, issue_date)`, **parcial** `due_date WHERE balance_due > 0` |
 | `payment_allocations` | `payment_id`, `invoice_id` |
-| `payments` | `created_by`, `(customer_id, payment_date)`, `(tenant_id, payment_date)`, `payment_method_id`, `installation_id` |
+| `payments` | `created_by`, `(customer_id, payment_date)`, `(tenant_id, payment_date)`, `payment_method_id`, `installation_id`, **UK** `(tenant_id, client_request_id)` |
 | `user_services` | `(user_id, status)` |
 | `invoice_carryovers` | `(customer_id, status)`, `(tenant_id, status)`, `from_invoice_id`, `to_invoice_id` |
 | `invoice_types` | `tenant_id` |

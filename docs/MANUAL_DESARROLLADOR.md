@@ -1001,6 +1001,47 @@ produce falsos positivos.
 > el preflight la lee, y un `Router::create(['name', 'tenant_id', 'status'])` a secas se
 > clasifica —correctamente— como `pendiente_configuracion_incompleta`.
 
+### El recaudo es idempotente y avisa del pago repetido (KAN-128)
+
+Como la reconexión corre dentro de la petición del pago, un router lento produce un 504
+**después** de que el pago se guardó. Para que ese reintento no cuente el dinero dos veces,
+`POST /billing/payments` pasa por `BillingService::registerPaymentOnce()`, no por
+`registerPayment()`:
+
+```php
+[$payment, $created] = $this->billingService->registerPaymentOnce($data, $request->boolean('confirm_duplicate'));
+// $created === false → repetición: 200 + replayed, SIN llamar a la reconexión.
+//   reactivation = $this->billingService->reconnectionSnapshotFor($payment)  (sólo lectura)
+// PossibleDuplicatePaymentException   → 409 possible_duplicate (existing)
+// PaymentRequestKeyMismatchException  → 422 request_key_mismatch (existing)
+```
+
+- **El orden es parte del contrato**: repetición por clave → aviso de duplicado → escritura con
+  `catch (UniqueConstraintViolationException)`. Si inviertes los dos primeros, el reintento de
+  un pago que sí entró recibe un 409 sobre sí mismo.
+- **La garantía es el índice** `payments_client_request_unique`, no la consulta previa. Si
+  agregas otra escritura al alta de un pago, tiene que ir **dentro** de la transacción de
+  `registerPayment()`: así el perdedor de la carrera la revierte junto con el pago.
+- **`registerPayment()` sigue existiendo sin aviso ni clave** para los llamadores internos
+  (pruebas, comandos). Un llamador nuevo que represente a un **cajero** debe usar
+  `registerPaymentOnce()`.
+- El pago anterior de un duplicado confirmado entra como **parámetro**
+  (`registerPayment($data, $previous)`), nunca como clave de `$data`: `$data` trae el cuerpo de
+  la petición, y la entrada `payment.duplicate_confirmed` no se debe poder fabricar.
+- La ventana del aviso sin referencia es `BillingService::DUPLICATE_WINDOW_MINUTES`. **El aviso
+  no es atómico** a propósito: dos pagos iguales con claves distintas a la vez pueden entrar.
+  Si un día hace falta impedirlo, es un bloqueo por cliente, no endurecer la consulta.
+- En pantalla, la clave nace al **abrir** el formulario (`utils/requestKey.js`). Se conserva
+  ante 5xx, falta de respuesta o 409, y cambia tras un 2xx, tras «No registrar», al cambiar de
+  cliente o al editar monto, fecha, referencia o forma de pago **después de haberla enviado**.
+  Para otro POST de dinero, repite las tres piezas: columna + índice único por tenant, método
+  `…Once()` con ese orden, y la clave del formulario en la pantalla.
+- Pruebas: `PaymentIdempotencyTest`, `PossibleDuplicatePaymentTest` y, para la carrera real con
+  dos procesos, `PaymentIdempotencyPostgresTest` (sólo en el job de PostgreSQL). La simulación de
+  la carrera en SQLite usa un `DB::listen` que inserta la fila rival **después** de la búsqueda
+  por clave y **fuera** del savepoint del pago. Si la insertas dentro, se revierte con él y la
+  prueba no prueba nada.
+
 ### Git
 
 - **Nunca hagas push directo a `main`**: `main` es producción y despliega automáticamente.
@@ -1534,6 +1575,8 @@ $stock->acceptsQuantity(12.55);    // true si respeta esos decimales
   el rechazo (precisión y saldo de la fuente), `quantityStep()` da el `step` del input,
   `newRequestKey()` genera la clave y `keepKeyAfterError(e)` dice si conservarla (sin respuesta o
   5xx) o descartarla (4xx: rechazo definitivo). Cambiar material o cantidad descarta la clave.
+  Desde KAN-128 esas dos funciones viven en `utils/requestKey.js` (también las usa el recaudo);
+  `materialQuantity.js` las reexporta.
 - `cableSummary(items)` calcula el cable de la orden a partir de las líneas cuya unidad es de
   longitud (`m`, `metro`, `mts`…). **No reintroduzcas un input de cable**: el servidor ignora
   `sheet.cable_meters` y conserva el histórico (`withStoredCable()` en
@@ -1578,6 +1621,25 @@ ajuste en *Movimientos*, y la **respuesta perdida**: `Fetch.enable` en etapa *Re
 pantalla contra «se grabó pero el navegador no se enteró». Se corre
 igual que el de abajo, contra un backend aislado sembrado con los datos que describe su cabecera
 (`WAIT_MS=30000` con `php -S`); **modifica datos**, así que para repetirlo hay que volver a sembrar.
+
+**Recorrido de navegador del pago repetido (§ 139).** `tests/Browser/pago-repetido.mjs`
+recorre *Registrar Recaudo*:
+- un pago normal;
+- el mismo pago otra vez (aviso «Posible pago repetido» con monto, fecha, referencia, quién y
+  cuándo);
+- «No registrar», que no crea nada;
+- «Registrar de todas formas»;
+- la **respuesta perdida** con el truco de `Fetch` del recorrido de Chaguaní: el botón está bloqueado en vuelo,
+  el formulario no se limpia, y volver a pulsar devuelve «Este pago ya estaba registrado»
+  (+1 pago, no +2);
+- el monto corregido tras el 504, que entra como pago nuevo.
+
+Cuenta los pagos del cliente con `GET /api/billing/payments?customer_id=` desde la misma sesión.
+El backend aislado necesita un tenant, `admin_demo` con rol `*` («Laura Caja» en
+`user_name`/`user_lastname`, que es como sale en el aviso) y un cliente activo **sin facturas**
+(«Rosa Pago Repetido», `CUSTOMER_ID`). Sin facturas, cada pago es «en exceso» y el recorrido
+también pasa por ese modal. Se corre como el de abajo (`WAIT_MS=30000` con `php -S`). Cada
+corrida usa referencias nuevas, así que se puede repetir sobre la misma base.
 
 **Recorrido de navegador del material por cantidad.** `tests/Browser/material-por-cantidad.mjs`
 recorre por pantalla *Ingresar al inventario* (crea «Fibra drop» ahí mismo, entran 100 m, y un

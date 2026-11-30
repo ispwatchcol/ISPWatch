@@ -1134,8 +1134,10 @@ mora ni corte automático.
 4. Elige la **fecha** del pago.
 5. Elige la **forma de pago** (Efectivo, Tarjeta, Corresponsal, Transacción, o las que
    hayas creado).
-6. Opcional: **referencia** (número de consignación) y **notas**.
-7. Pulsa **Guardar**.
+6. Opcional: **referencia** (número de consignación) y **notas**. Anótala siempre que la
+   tengas: es lo que permite avisarte si el mismo pago se registra dos veces (ver
+   *Aviso «Posible pago repetido»* en 8.2).
+7. Pulsa **Confirmar Recaudo**.
 
 ### 8.2 Qué pasa automáticamente al guardar
 
@@ -1209,6 +1211,52 @@ en **Acciones masivas**: ahí sí necesita una persona.
 > deuda, el sistema marca al cliente como activo aunque el router no haya confirmado — si no lo
 > hiciera, el proceso automático de cortes volvería a cortarlo por moroso al día siguiente. Por
 > eso la alerta roja existe: es la única señal de que el equipo todavía no se enteró.
+
+#### «No llegó la confirmación del servidor»: vuelve a pulsar, es seguro
+
+Con un cliente cortado, guardar el pago también reconecta su router, y a veces el equipo tarda
+tanto que la pantalla se queda sin respuesta. Puede que veas este aviso rojo:
+
+> ⚠ No llegó la confirmación del servidor. Puede que el pago sí haya entrado: vuelve a pulsar
+> «Confirmar Recaudo». Es seguro, no se registra dos veces.
+
+Haz exactamente eso: **no recargues la página ni borres nada, y pulsa otra vez «Confirmar
+Recaudo»**. El formulario conserva los datos a propósito. Cada formulario lleva una marca
+interna, y si el primer intento sí llegó, el sistema la reconoce y te responde:
+
+> ✅ **Este pago ya estaba registrado.** No se cobró otra vez. Se registró el *fecha y hora*:
+> *monto* del *fecha del pago*, referencia *…*.
+
+Debajo verás cómo quedó la reconexión del cliente, igual que en un registro normal, con el
+botón **Reintentar reconexión** si quedó pendiente y tienes permiso.
+
+- Si **cambias el monto, la fecha, la referencia, la forma de pago o el cliente** antes de
+  volver a pulsar, el sistema lo toma como **otro pago**. Hazlo sólo si de verdad lo es (por
+  ejemplo, digitaste mal el monto).
+- Mientras el sistema está guardando, el botón **Confirmar Recaudo** queda bloqueado: no se
+  puede enviar dos veces el mismo pago con un doble clic.
+
+#### Aviso «Posible pago repetido»
+
+Si intentas registrar un pago que se parece demasiado a uno que ya existe, el sistema te
+detiene **antes** de guardarlo. «Se parece demasiado» es: mismo cliente, mismo valor, misma
+fecha de pago y además
+
+- la **misma referencia** (número de comprobante o consignación), en cualquier momento, o
+- **ninguno de los dos tiene referencia** y el anterior se registró **hace menos de 10 minutos**.
+
+La ventana muestra el pago anterior completo: **monto, fecha del pago, referencia, quién lo
+registró y cuándo**. Tienes dos botones:
+
+| Botón | Qué hace | Cuándo usarlo |
+|---|---|---|
+| **No registrar** | No guarda nada y limpia monto, referencia y notas | El pago anterior **es** este mismo dinero: alguien ya lo había registrado, o tú mismo hace un rato |
+| **Registrar de todas formas** | Guarda el pago | El cliente **de verdad** pagó dos veces lo mismo (por ejemplo, dos recibos iguales). Queda constancia de quién lo registró pese al aviso |
+
+> 💡 Con referencia, el aviso no tiene límite de tiempo: dos pagos con el mismo comprobante
+> son el mismo dinero aunque los registren en turnos distintos. Sin referencia sólo avisa
+> durante 10 minutos, porque dos pagos iguales sin comprobante en días distintos suelen ser
+> legítimos. **Anotar siempre la referencia es lo que mejor te protege.**
 
 ### 8.2.1 Abonos parciales: el saldo pasa a la próxima factura
 

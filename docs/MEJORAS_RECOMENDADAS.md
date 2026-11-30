@@ -2777,7 +2777,31 @@ montar el mismo toggle en `CustomerAdd.vue` (el campo ya viaja en el `POST /api/
 que es sólo interfaz) y revertir la aclaración del manual. Mientras tanto, el camino es
 guardar y editar.
 
-### 📋 P-54 · La reconexión al pagar sigue siendo síncrona, y el recaudo no tiene idempotencia
+### 🟡 P-54 · La reconexión al pagar sigue siendo síncrona, y el recaudo no tiene idempotencia — parte A (idempotencia + aviso) HECHA 2026-11-30 (KAN-128), parte B pendiente
+
+> **Estado.** Desde KAN-128 (bitácora § 139) la **parte A está resuelta**: la red de seguridad
+> del recaudo. **La parte B sigue abierta**: la reconexión sigue corriendo dentro de la
+> petición y un router lento todavía produce el 504. Lo que cambió es que ese 504 ya no se
+> convierte en dinero contado dos veces.
+>
+> - **Idempotencia.** `payments.client_request_id` con índice único por tenant. *Registrar
+>   Recaudo* genera la clave al abrir el formulario y la reenvía en cada reintento. Un reenvío
+>   devuelve el pago guardado (`200 replayed`), sin fila nueva y sin reconectar otra vez, con
+>   el estado de la reconexión leído sin red. Si la clave llega con otros datos se rechaza
+>   (`422 request_key_mismatch`). La carrera la resuelve el índice, no una consulta previa.
+> - **Aviso de pago repetido.** Mismo cliente, monto y fecha, con la misma referencia o sin
+>   referencia y dentro de 10 minutos: `409 possible_duplicate` con el pago anterior.
+>   `confirm_duplicate` registra igual y deja `payment.duplicate_confirmed` en `audit_logs`.
+>
+> **Deuda aceptada a conciencia: el aviso no es atómico.** Dos pagos idénticos con **claves
+> distintas** (dos formularios, dos cajeros) enviados al mismo tiempo pueden pasar los dos la
+> consulta y entrar los dos. Es deliberado: es un aviso, no una restricción, porque dos pagos
+> iguales pueden ser legítimos. La garantía dura contra el reenvío la da la clave. Si un día
+> hiciera falta más, el camino es un bloqueo por cliente durante el registro, no endurecer la
+> consulta.
+>
+> **Parte B (pendiente):** acotar el intento de reconexión con un presupuesto de tiempo y dejar
+> el resto al failover. Ver la recomendación de abajo, que sigue vigente.
 
 El preflight (§ 72) quita el 504 del caso que lo disparó —el router sin configurar— y la guarda
 del servicio compartido (§ 74) lo quita de las otras cinco puertas. Pero el camino feliz no
@@ -3190,7 +3214,7 @@ necesita saber si hay.
 | **P-52** | `ticket_close_override` no se repartió a ningún rol: el cierre especial es inalcanzable | Un ticket sin causa confirmada no se puede cerrar por ninguna vía hasta que alguien marque el permiso | 🟠 Media | 📋 Pendiente · **decisión del cliente**: a qué rol se le da (§ 18 lo sitúa en el Supervisor) |
 | **P-50** | Cinco de las diez reglas de cierre del § 15 no son exigibles: faltan infraestructura «no aplica», validación del cliente separada de la restauración técnica y el seguimiento de solución temporal / pendiente de tercero | Un ticket puede cerrarse con menos evidencia de la que el requerimiento pide; **F1-10 queda parcial** | 🟠 Media | 🟡 **Parcial**: la regla 5 (prueba final o justificación) quedó cubierta por el **PR F2** el 2026-09-25 |
 | **P-51** | La matriz de transiciones vive en PHP, no en base de datos | Cambiar una transición exige desplegar. Deliberado mientras D-13 siga sin resolver | 🟢 Baja | 📋 Aceptada a conciencia (2026-09-19) |
-| **P-54** | La reconexión al pagar abre dos sesiones SSH dentro de la petición, y el recaudo no avisa de pagos repetidos | Con un router lento vuelve el 504 del mostrador, y sin idempotencia eso es dinero cobrado dos veces | 🟠 Alta | 📋 Pendiente · acotar el intento + avisar del pago duplicado |
+| **P-54** | La reconexión al pagar abre dos sesiones SSH dentro de la petición, y el recaudo no avisa de pagos repetidos | Con un router lento vuelve el 504 del mostrador, y sin idempotencia eso es dinero cobrado dos veces | 🟠 Alta | 🟡 **Parcial**: la parte A (idempotencia por `client_request_id` + aviso de pago repetido) quedó hecha el 2026-11-30 (KAN-128, § 139). Falta la parte B: acotar el intento de reconexión. El aviso no es atómico, a conciencia |
 | **P-55** | El `unique(device_id)` de `installation_equipment` («un equipo, una casa») quedaria con un agujero al registrar equipos instalados desde un ticket | Un mismo equipo fisico podria figurar instalado en una casa y entregado en otra sin que nada lo impida | 🟠 Media | ✅ **Resuelto 2026-09-24** (§ 78): el unique se relajo a indice normal y el invariante paso a `inventory_device.status` + `customer_id`, que es UNA fila por aparato, comprobado en las CUATRO rutas que pueden dejar un equipo en un cliente |
 | **P-56** | `SupportEdit.vue` sigue eligiendo tecnico filtrando la lista por NOMBRE de rol (`'técnico' \|\| 'tecnico'`) | Un tenant que llame «Campo» a su rol tecnico se queda sin candidatos, y la pantalla no explica por que | 🟡 Baja | ✅ **Resuelto 2026-11-23 (§ 129)**: Crear, Editar y el filtro de la lista toman «técnico» de `can_intervene` (`ticket_intervene` efectivo) que calcula `GET /support/staff-options`; el nombre del rol ya no cuenta |
 | **P-58** | Borrar un equipo del inventario deja sin serial su linea historica de `installation_equipment` (`device_id` es `SET NULL`) | La hoja de aquella instalacion conserva marca y modelo pero pierde el serial; el kardex si lo conserva congelado. En `ticket_equipment` esto SI se frena, y la asimetria es consciente | 🟡 Baja | 📋 Pendiente · decidir si el guard de borrado se extiende a `installation_equipment` o si el serial se congela en la linea, como ya hace el kardex |
