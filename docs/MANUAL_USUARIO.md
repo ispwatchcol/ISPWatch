@@ -2373,6 +2373,48 @@ Los tickets archivados **no** cuentan en estas cifras.
 Los estados nuevos se agrupan con los de siempre: *Radicado* y *En clasificación* cuentan como
 **abiertos**; *Asignado*, *En intervención* y las esperas, como **en progreso**.
 
+**Filtros.** Arriba de las cifras puedes acotar por fecha de radicado (desde / hasta), **router**,
+**sectorial o nodo**, estado (*Nuevo*, *En curso*, *En espera*, *Para cerrar*, *Cerrado*: los
+mismos grupos de la cola, en el flujo simple y en el formal), prioridad y categoría. Pulsa **Aplicar** para recalcular y
+**Limpiar** para volver a ver todo. Las fechas son días de **Bogotá**: «hasta el 30 de
+septiembre» incluye un ticket radicado ese día a las 10 de la noche.
+
+**Tiempos de atención.** La tabla muestra, en horas y desde el radicado, cuánto se tardó en
+llegar a la **solución** y al **cierre**:
+
+- **Solución** es cuando el servicio quedó restablecido. Si el ticket se cerró sin pasar por
+  *Servicio restablecido* —siempre pasa en el flujo **simple**—, cuenta el cierre; debajo de la
+  tabla verás cuántos se midieron así.
+- **Cierre** sólo cuenta tickets que hoy están cerrados. Uno reabierto no cuenta hasta que se
+  vuelva a cerrar, y entonces se mide hasta ese último cierre.
+- Son horas de **calendario**: el tiempo que el ticket pasó *en espera* (del cliente, de material,
+  de un tercero…) **sí cuenta**. En la exportación, la columna «Horas en espera» te dice cuánto fue.
+- Si un ticket se reabre, en el flujo formal la solución sigue siendo el **primer**
+  restablecimiento; en el simple, el **último** cierre. El enlace **«Cómo se mide»** de la
+  pantalla lo resume.
+
+
+| Columna | Qué te dice |
+|---|---|
+| **Promedio** | La media. Un solo ticket de varias semanas la sube mucho |
+| **Mediana** | La mitad de los tickets tardó menos que esto |
+| **P90** | El 90 % tardó menos que esto. Es el número para comprometer un tiempo de respuesta |
+| **P95** | El 95 % tardó menos que esto |
+
+Si ves el aviso «… con fecha de resolución o cierre anterior al radicado no se cuentan», hay
+tickets con fechas inconsistentes (suele pasar con datos importados). No entran en el cálculo.
+
+**Exportar CSV.** El botón descarga **todos** los tickets que cumplen los filtros activos, no
+solo los que ves. Se abre en Excel con columnas separadas e incluye el cliente, su cédula, el
+router, el sectorial, el técnico, el diagnóstico (con nombre y código), las fechas en hora de
+Bogotá, las horas hasta la solución y hasta el cierre, las horas en espera y cuántas veces se
+reabrió cada ticket.
+
+**«Resueltos (este mes)»** cuenta los tickets cuya solución fue en el mes en curso (de Bogotá),
+aunque ya estén cerrados.
+
+> Esta pantalla y la exportación necesitan el permiso **«Tickets · métricas y exportación»** (`ticket_export`).
+
 ### 14.6 Flujo simple o formal
 
 **Configuración → Sistema → Flujo de los tickets de soporte.** Lo cambia quien administra la

@@ -3113,6 +3113,38 @@ necesita saber si hay.
 **Recomendación.** Si el ISP tampoco quiere que el técnico vea esos totales, condicionar la cifra a
 `view_inventory` (o a un permiso de planificación) y mostrar al resto sólo el catálogo.
 
+### 📋 P-135 · Los CSV de Finanzas no se protegen contra inyección de fórmulas
+
+> Portado en KAN-129 desde 704cb65 (era P-110 en `develop`).
+
+Visto al construir la exportación de tickets (bitácora § 143). `ExportsCsv::putCsvRow()` escribe
+cada celda tal cual, y los exports de facturas, recaudos y gastos llevan texto que escribe una
+persona: el nombre del cliente, la referencia de un pago, la descripción de un gasto. Una celda
+que empiece por `=`, `+`, `-` o `@` se ejecuta como fórmula al abrir el archivo en Excel.
+
+**Recomendación.** Pasar por `csvText()` —el helper que ya usa la exportación de tickets— los
+campos de texto libre de `BillingController::exportInvoices()`, `exportPayments()` y
+`ExpenseController::exportExpenses()`. **No** los importes: `-5000,00` tiene que seguir siendo un
+número. Una prueba por export con un nombre que empiece por `=`.
+
+### 📋 P-136 · El tablero de tickets mide en calendario: las esperas no se descuentan
+
+Decidido en KAN-129 (bitácora § 144). Mediana, P90 y P95 de solución y cierre cuentan el tiempo en
+`pendiente_cliente`, `pendiente_material`, `pendiente_tercero`, `pendiente_infraestructura` y
+`no_fue_posible_contactar`. Para un compromiso de tiempo de atención lo normal es descontar al menos
+las esperas imputables al cliente, pero cuáles lo son es una decisión del negocio que nadie ha
+tomado (¿la falta de material es del ISP?).
+
+**Recomendación.** Cuando el cliente lo defina, añadir `net_resolution_time` con los tramos de
+`TicketMetrics::minutosEnEspera()` restringidos a las esperas elegidas, sin quitar el de
+calendario. Hoy la exportación ya trae «Horas en espera» para estimarlo.
+
+### 📋 P-137 · «Tickets recientes» del tablero muestra la etiqueta del formal en un ISP simple
+
+`recent_tickets` sale del modelo, cuyo `status_label` es la del catálogo («En intervención»),
+mientras `by_status` y la cola usan las del simple («En proceso»). Cosmético. **Recomendación.**
+Mapear con `TicketWorkflow::etiquetaSimple()` como hace `TicketBoard`.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3288,6 +3320,9 @@ necesita saber si hay.
 | **P-132** | Los avisos de factura (correo y WhatsApp) se envían **sincrónicamente dentro de la corrida**, uno por factura | Cada factura espera a Meta o al SMTP: una corrida grande o un proveedor lento alarga la corrida y la deja más expuesta a P-129. Hipótesis abierta para el router 59 del tenant 19 (83 facturas repartidas entre 09:00 y 22:50 UTC el 2026-10-01) | 🟠 Media | 📋 Pendiente · encolar el aviso tras el commit |
 | **P-133** | En la cartera de la orden, el resumen local («Saldo pendiente» / «Pagado en su totalidad») calcula `total − valor recibido` y no descuenta los abonos de Facturación ni lo arrastrado | Con un abono previo en Facturación la tarjeta dice «Saldo pendiente $60.000» sobre una factura ya **Pagada**. Desde § 141 se nota más, porque la cartera ya no puede subir lo recibido para «cuadrarlo» | 🟡 Baja | 📋 Pendiente · visto en el recorrido de KAN-129; que la pantalla use el `balance_due` de la factura cuando existe |
 | **P-134** | Un cliente que falla siempre en la corrida mensual hace que `billing:generate-monthly` salga con 1 **cada hora** hasta que se corrija (§ 140, § 142) | El log recibe un `Scheduled command [...] failed with exit code [1]` por hora: ruido que puede tapar un fallo nuevo | 🟢 Baja | 📋 Pendiente · la fila de `billing_action_logs` ya dice quién es; opción: salir con 1 solo si el fallo es nuevo en esa corrida |
+| **P-135** | Los CSV de facturas, recaudos y gastos escriben el texto libre sin neutralizar fórmulas (`=`, `+`, `-`, `@`) | Un nombre o referencia malicioso se ejecuta como fórmula al abrir el archivo en Excel | 🟡 Media | 📋 Pendiente · aplicar `ExportsCsv::csvText()` a los campos de texto (no a importes) |
+| **P-136** | El tablero de tickets mide solución y cierre en calendario: las esperas (`pendiente_*`, sin contacto) cuentan | Un ticket que esperó días al cliente sube el P90 del ISP | 🟡 Media | 📋 Pendiente · decisión de negocio: qué esperas son imputables; la exportación ya trae «Horas en espera» |
+| **P-137** | «Tickets recientes» del tablero muestra la etiqueta del formal en un ISP simple | Dos nombres para el mismo estado en la misma pantalla | 🟢 Baja | 📋 Pendiente · `etiquetaSimple()` como en `TicketBoard` |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

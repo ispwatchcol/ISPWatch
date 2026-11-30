@@ -2452,7 +2452,8 @@ Cada ruta la gobierna **su permiso y nada más**: desde 2026-11-26 ya no existe 
 | `GET` | `/api/support/{id}` | `ticket_view` | Detalle |
 | `PUT` | `/api/support/{id}` | `ticket_view` + **por campo** | Actualiza (ver abajo). **Ya no mueve el estado**. `staff_id` y `sectorial_id` se acotan al ISP del ticket (**422** si son de otro); el valor que el ticket **ya tiene** pasa siempre, para que reenviar el formulario sin tocarlo no falle |
 | `DELETE` | `/api/support/{id}` | — | **Siempre 403**: los tickets no se eliminan |
-| `GET` | `/api/support/statistics` | `ticket_export` | Estadísticas |
+| `GET` | `/api/support/statistics` | `ticket_export` | Tablero: conteos, **mediana/P90/P95** y opciones de filtro (ver §16.2) |
+| `GET` | `/api/support/export` | `ticket_export` | **CSV** de todos los tickets del filtro (ver §16.2) |
 | `POST` | `/api/support/{id}/message` | `ticket_note` | Añade mensaje |
 | `PUT` | `/api/support/messages/{id}` | `ticket_note` | Edita mensaje |
 | `DELETE` | `/api/support/messages/{id}` | `ticket_note` | Elimina mensaje |
@@ -3156,6 +3157,84 @@ catálogo para que la interfaz lo precargue en el formulario de cargo, pero fact
 `POST /api/support/{id}/charge`, con su propia decisión y su propio bloqueo por `no_charge`. Las
 líneas `in` llegan con `unit_price: null`: un retiro no se cobra.
 
+### 16.2 Tablero y exportación (PR #7 · 2026-11-03; portado en KAN-129 desde 704cb65)
+
+`GET /api/support/statistics` y `GET /api/support/export` exigen `ticket_export` —la capacidad
+del Auditor / gerencia en el § 18— y aceptan **los mismos filtros** por query string, validados
+en `App\Support\TicketReportFilters`. Lo que se ve en el tablero y lo que se descarga salen del
+mismo conjunto.
+
+| Parámetro | Valor | Efecto |
+|---|---|---|
+| `status`, `priority`, `category` | código del catálogo (o `all`) | Un código inexistente no devuelve nada; no se ignora |
+| `status_group` | `nuevo`, `en_curso`, `en_espera`, `para_cerrar`, `cerrado` | Grupo de estado (`TicketWorkflow::GRUPOS`), igual en el flujo simple y el formal. Otro valor → 422. KAN-129 |
+| `subject_id` | id, `other` o `all` | `other` = asunto escrito a mano |
+| `staff_id` | id, `unassigned` o `all` | Técnico asignado |
+| `router_id` | id | Router de la **ficha del cliente** (infraestructura) |
+| `sectorial_id` | id | Sectorial del **ticket** (infraestructura) |
+| `created_from`, `created_to` | `YYYY-MM-DD` | Día calendario **de Bogotá**: se convierte a un rango UTC. `created_to` < `created_from` → 422 |
+| `search` | texto (≤ 200) | Asunto o descripción (`whereLike`) |
+
+Los tickets **archivados** no entran en ninguno de los dos.
+
+**Tablero.** Conserva todas las claves anteriores y añade:
+
+```json
+{
+  "resolution_time": { "count": 10, "avg_hours": 5.5, "median_hours": 5.5, "p90_hours": 9.1, "p95_hours": 9.55, "excluded": 0, "from_closure": 2 },
+  "closure_time":    { "count": 8,  "avg_hours": 30.2, "median_hours": 24.0, "p90_hours": 60.4, "p95_hours": 71.0, "excluded": 0 },
+  "workflow_mode": "formal",
+  "timezone": "America/Bogota",
+  "filters": { "router_id": "3" },
+  "filter_options": { "routers": [{ "id": 3, "name": "Torre Norte" }], "sectorials": [{ "id": 7, "name": "Nodo Centro" }] }
+}
+```
+
+- Tiempos de **calendario** desde `created_at`, en **horas** con dos decimales; las esperas
+  (`pendiente_*`, `no_fue_posible_contactar`) cuentan. Percentiles por interpolación lineal, el
+  método `PERCENTILE.INC` de Excel, para que el cliente obtenga la misma cifra al recalcular sobre
+  la exportación. Definiciones sobre el flujo de `main` (KAN-129, ARQUITECTURA § 15.9):
+  - `resolution_time` (**solución**): hasta `resolved_at` (primer «Servicio restablecido») o, si
+    no lo hay, hasta `closed_at` de un ticket hoy en `cerrado`/`closed` — el caso del flujo
+    simple. `from_closure` cuenta cuántos se midieron así.
+  - `closure_time` (**cierre**): hasta `closed_at`, sólo tickets **hoy** cerrados. Un reabierto vivo
+    no entra; uno reabierto y vuelto a cerrar se mide hasta el último cierre.
+  - `resolved_this_month`: tickets cuyo momento de solución cae en el mes de Bogotá, estén donde
+    estén hoy.
+  - `by_status`: en un ISP **simple**, con las etiquetas cortas («Abierto», «En proceso»…) y las
+    filas del mismo nombre sumadas. `workflow_mode` dice cuál aplica.
+- **Tenant.** Siempre el de la sesión. Un usuario **sin** `tenant_id` recibe **403**
+  (`error: tenant_required`), salvo en `statistics` el superadministrador de plataforma
+  (`users.is_superadmin`), que conserva el tablero de todos los ISP. `export` exige ISP siempre.
+- Sin tickets en la distribución, los valores son `null`, no `0`.
+- `excluded`: duraciones negativas (resolución anterior al radicado, por datos importados) que se
+  descartan para no mover la mediana en silencio.
+- `avg_resolution_time` (días, un decimal) se mantiene por compatibilidad y ahora sale de la misma
+  distribución.
+- `resolved_this_month` y `monthly_trend` cortan por el mes **de Bogotá**.
+- `filter_options` trae id y nombre de routers y sectoriales del ISP, para que el Auditor filtre sin
+  necesitar `manage_routers` ni `view_sectorials`.
+
+**Exportación.** `text/csv; charset=UTF-8`, separador `;`, BOM y coma decimal (el formato de los
+exports de Finanzas, `ExportsCsv`). Nombre `tickets-YYYY-MM-DD.csv`. Columnas: ticket, creado,
+estado (etiqueta y código), prioridad, categoría, asunto, descripción, cliente, cédula, router,
+sectorial, técnico, los cinco campos del diagnóstico **con etiqueta y código por separado** (la
+etiqueta es editable; el código no), resuelto, cerrado, horas hasta solución y **con qué se midió**
+(`restablecimiento` o `cierre`), horas hasta cierre (vacío si hoy no está cerrado), **horas en
+espera** (reconstruidas del historial; informativas, no se restan), **reaperturas**, número de
+intervenciones, sin cobro y su motivo. En un ISP simple, «Estado» lleva la etiqueta corta y
+«Código estado» el código. Las fechas van en **America/Bogota** y la zona va en la cabecera de la
+columna; «Cerrado» es el último cierre registrado (en un reabierto, el anterior).
+
+- **Streaming, sin tope de filas.** `ExportsCsv::streamCsv()` recorre la consulta con
+  `lazy(500)` (lotes de 500, con los `with()` aplicados por lote) y escribe a la salida a medida
+  que lee: la memoria no crece con el ISP y no hay un máximo de filas.
+- **Inyección de fórmulas.** Todo texto libre pasa por `csvText()`: una celda que empieza por `=`,
+  `+`, `-`, `@`, tabulador o retorno sale con un apóstrofo delante, que Excel muestra como texto.
+  Los importes y las fechas no se tocan.
+- **Sin columnas sensibles**: ni contraseñas ni tokens. La cédula va completa, como en la ficha
+  del ticket (`customer-context`), que tampoco la enmascara.
+
 ---
 
 ## 17. Personal, roles y permisos
@@ -3519,7 +3598,7 @@ Todo el bloque exige **`execute_mass_actions`** y va bajo el prefijo `/api/impor
 | `view_audit_log` | `/api/audit-logs*`; extracto de saldo por OR con `view_billing` / `register_payments` |
 | `view_settings` | `/api/settings/cache/clear`, escritura del centro de ayuda (+ `is_superadmin`) |
 | `view_expenses` / `add_expense` / `edit_expense` | Lectura / alta / edición de gastos y categorías |
-| `ticket_export` / `ticket_note` / `ticket_transition` / `ticket_close` / `ticket_reopen` / `ticket_charge` | Estadísticas, notas, cambios de estado, cierre, reapertura y cobros de ticket. Hasta 2026-11-26 exigían además el código de rol `admin`/`staff` (`staff_profile`, P-45) |
+| `ticket_export` / `ticket_note` / `ticket_transition` / `ticket_close` / `ticket_reopen` / `ticket_charge` | Estadísticas y exportación CSV (`/api/support/statistics`, `/api/support/export`), notas, cambios de estado, cierre, reapertura y cobros de ticket. Hasta 2026-11-26 exigían además el código de rol `admin`/`staff` (`staff_profile`, P-45) |
 | *(sólo autenticación)* | `GET /api/roles`, `/api/auth/me`, `/api/dashboard/stats`, `/api/catalogs/*`, `GET /api/help-center`, `/api/tenant/maps-config` |
 
 > **Cobertura completa desde 2026-07-30.** Todos los `apiResource` y sub-recursos llevan ya

@@ -1657,6 +1657,13 @@ producción (`ASSET_URL= VITE_API_URL= npx vite build`) y se corre con
 `storage/app/e2e/rescate-facturacion/`. En Windows, el `php` de Herd es un `.bat`: el script
 resuelve el `php.exe` real con `PHP_BINARY`, o con `PHP_BIN` si se lo das.
 
+**Recorrido de navegador del tablero de tickets (§ 144, KAN-129).** `tests/Browser/metricas-tickets.mjs`
+siembra cinco tickets restablecidos en 1, 2, 4, 8 y 20 h y compara el tablero con las cifras
+calculadas a mano (mediana 4 · P90 15,2 · P95 17,6); filtra por «Torre Sur» (2 y 8 h → mediana
+5 · P90 7,4) y exporta el CSV, que descarga con `Page.setDownloadBehavior` y revisa fila por fila.
+Mismo patrón autocontenido que el anterior (SQLite desechable, `metricas-tickets.seed.php`, admin
+con contraseña aleatoria, 127.0.0.1). Capturas y CSV en `storage/app/e2e/metricas-tickets/`.
+
 **Recorrido de navegador del material por cantidad.** `tests/Browser/material-por-cantidad.mjs`
 recorre por pantalla *Ingresar al inventario* (crea «Fibra drop» ahí mismo, entran 100 m, y un
 modelo con dos ONU de una vez), la redirección de `/inventory/create`, la entrega con origen y
@@ -2382,6 +2389,8 @@ y los **invoca sin argumentos**; un ayudante con parámetros revienta el modelo 
 | 57 | **Una fila de dinero puede no tener titular** | Desde P-43, `invoices`/`payments`/`invoice_carryovers`/`customer_credits`/`customer_additional_services` tienen `customer_id` **nullable** con `ON DELETE SET NULL`: dar de baja a un cliente conserva su contabilidad. Todo lo que lea esas tablas debe tolerar el nulo. `(int) $fila->customer_id` da **0**, un cliente que no existe, y revienta contra la clave foránea; agrupar por `customer_id` mete el grupo `NULL` como clave `""`, que en un `whereIn` contra un bigint es un `22P02` en PostgreSQL |
 | 58 | **`saveQuietly()` no congela `updated_at`** | Silencia los *eventos*, no las marcas de tiempo. Para tocar una fila sin moverla al principio de los listados por actividad reciente (ni meterla en el delta `updated_since` de la API partner), pon `$modelo->timestamps = false` antes de guardar |
 | 59 | **El frontend está en `resources/js/pages`** | No en `resources/js/views` ni en `src/`, que no existen. Buscar ahí y concluir que «el frontend vive en otro repositorio» ya costó que una funcionalidad entera saliera sin su mitad visible |
+| 71 | **Un CSV con texto escrito por personas se neutraliza contra fórmulas** | Excel ejecuta como fórmula una celda que empieza por `=`, `+`, `-`, `@`, tabulador o retorno, y el asunto de un ticket lo escribe cualquiera con acceso al alta. En una exportación, todo campo de **texto libre** va por `ExportsCsv::csvText()`, que antepone un apóstrofo. **No** lo apliques a importes ni a fechas: un `-5000,00` legítimo dejaría de ser número; por eso es un helper y no parte de `putCsvRow()`. Las fechas con hora van por `csvDateTime($valor, TicketMetrics::ZONA)`: la base guarda en UTC y un ticket de las 21:00 en Bogotá sale con el día siguiente si no se convierte. Los exports de Finanzas todavía no usan `csvText()` (MEJORAS P-135). Portado en KAN-129 desde 704cb65 |
+| 72 | **`Carbon::setTestNow()` en el pasado invalida los catálogos de tickets** | `TicketCatalogs::vigentes()` filtra `valid_from <= now()`, y las filas del catálogo se siembran con la hora real al migrar. Un test que fija el reloj ANTES de esa hora ve todos los estados como no vigentes: `PATCH /support/{id}/status` responde 422 «The selected status is invalid» sin que el estado tenga nada de raro. Fija el reloj en el futuro (p. ej. el día 10 del mes siguiente, como `TicketReportsMainModelTest`) o inserta las fechas con `DB::table` sin pasar por la validación |
 ---
 
 
