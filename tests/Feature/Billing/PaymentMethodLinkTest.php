@@ -273,7 +273,9 @@ class PaymentMethodLinkTest extends TestCase
 
         // `cash` es el valor por defecto de la API vieja: no se traduce a
         // "Efectivo" por intuición, se guarda tal cual y sin enlace.
-        $this->registrar(['method' => 'cash'])
+        // Con su propia referencia: mismo cliente, monto y fecha sin
+        // comprobante sería el aviso de pago repetido (KAN-128), no lo que se prueba aquí.
+        $this->registrar(['method' => 'cash', 'reference' => 'TX-2'])
             ->assertCreated()
             ->assertJsonPath('method', 'cash')
             ->assertJsonPath('payment_method_id', null);
@@ -303,8 +305,10 @@ class PaymentMethodLinkTest extends TestCase
             ->assertJsonPath('payment_method_id', null)
             ->assertJsonPath('method', 'Tarjeta');
 
-        // Por id no hay ambigüedad.
-        $this->registrar(['payment_method_id' => $uno->id])->assertCreated()->assertJsonPath('payment_method_id', $uno->id);
+        // Por id no hay ambigüedad. (Con su propia referencia para que no sea
+        // el aviso de pago repetido de KAN-128.)
+        $this->registrar(['payment_method_id' => $uno->id, 'reference' => 'TX-2'])
+            ->assertCreated()->assertJsonPath('payment_method_id', $uno->id);
 
         $historico = $this->pagoHistorico($this->tenant, $this->cliente, 'TARJETA');
         $this->artisan('payments:link-methods', ['--apply' => true])->assertSuccessful();

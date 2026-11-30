@@ -1517,6 +1517,8 @@ del **filtro completo** (no de la página):
 | `payment_method_id` | entero, debe ser una forma de pago **del tenant de la sesión** (si no, 422) |
 | `method` | texto ≤ 255. **Requerido sólo si no viene `payment_method_id`** |
 | `reference`, `notes` | opcionales |
+| `client_request_id` | opcional, texto ≤ 64. Clave de idempotencia del formulario (KAN-128). Ver abajo |
+| `confirm_duplicate` | opcional, booleano. Registra aunque haya un posible duplicado (KAN-128). Ver abajo |
 
 `created_by` se sella desde la sesión, **nunca** desde el cuerpo.
 
@@ -1538,6 +1540,61 @@ anteriores), el pago se enlaza si el texto coincide con **una única** forma de 
 (ignorando mayúsculas y espacios en los extremos); si no, se guarda el texto sin enlace, como
 antes. `cash` no se traduce a «Efectivo»: se guarda tal cual. La respuesta incluye
 `payment_method_id`.
+
+**Idempotencia y aviso de pago repetido (KAN-128, 2026-11-30).** Registrar un pago sobre un
+cliente cortado reconecta el router dentro de la misma petición. Si el equipo tarda, el gateway
+puede devolver 504 **aunque el pago ya se guardó**. Este contrato evita que ese reintento cuente
+el dinero dos veces.
+
+El servidor evalúa en este orden:
+
+1. **Repetición.** Si `client_request_id` ya existe en el tenant de la sesión (nunca en otro),
+   responde **200** con ese pago y **no crea fila ni vuelve a reconectar**. Si la clave llega
+   con otros datos (cliente, monto, fecha, referencia normalizada o forma de pago), no es una
+   repetición: **422** `request_key_mismatch`.
+2. **Posible duplicado.** Si no hay `confirm_duplicate: true` y existe un pago `completed` del
+   mismo tenant, cliente, monto y `payment_date` que, además, tiene la **misma referencia no
+   vacía** (sin espacios en los extremos y sin distinguir mayúsculas) o en el que **ninguno de
+   los dos tiene referencia** y el anterior se creó hace menos de
+   `BillingService::DUPLICATE_WINDOW_MINUTES` (10 min), responde **409** `possible_duplicate`.
+   El pago con la misma clave no cuenta: un reintento nunca recibe un 409 sobre sí mismo.
+3. **Escritura.** Si otra petición con la misma clave ganó la carrera entre 1 y 3, el índice
+   único `payments_client_request_unique` rechaza ésta: se revierte entera y responde 200 con
+   el pago ganador.
+
+| Respuesta | Cuándo | Cuerpo |
+|---|---|---|
+| **201** | Pago nuevo | La forma de siempre (pago + `allocations`, `creator`, `reactivation`, `correlation_id`) **más** `replayed: false` y `client_request_id` |
+| **200** | Misma clave, mismos datos | La misma forma, con el pago **existente**, `replayed: true` y `message`. `reactivation` es una **lectura** de cómo quedó la reconexión del pago original, sin red ni SSH (ver abajo), con `original_correlation_id`. `correlation_id` es el de **esta** petición |
+| **409** | Posible duplicado | `{ code: "possible_duplicate", message, existing: { id, amount, payment_date, reference, created_at, creator: {id, name, user_name, user_lastname} \| null }, window_minutes, correlation_id }`. No crea nada |
+| **422** | Clave reusada con otros datos | `{ code: "request_key_mismatch", message, existing: { id, amount, payment_date, reference }, correlation_id }`. Nunca devuelve el pago viejo como si fuera éste |
+
+`reactivation` en el 200 tiene la misma forma que en el 201. Se arma así:
+- Con la entrada `payment.reconnection` de **ese** pago en `audit_logs`: su `outcome`, y
+  `original_correlation_id` = el `correlation_id` de la petición original.
+- Si esa reconexión quedó pendiente, manda lo que pasó después: si un reintento ya la
+  resolvió (`SuspensionActionLog::pendingReconnectionFor()` ya no la devuelve), el desenlace
+  es `ya_reactivado`.
+- Sin entrada de bitácora y con el cliente todavía cortado (le quedan facturas vencidas o la
+  reconexión original sigue corriendo), `was_suspended: true`, `pending: false` y un mensaje
+  que lo dice, sin inventar un desenlace.
+- `can_retry` sigue la misma regla que en el 201: `pending` **y** `execute_mass_actions`.
+
+Con **`confirm_duplicate: true`** el pago se registra y, **en la misma transacción**, queda
+en `audit_logs` la acción `payment.duplicate_confirmed`, con `user_id` (el autor) y
+`new_values = { previous_payment_id, customer_id, amount, payment_date, reference,
+correlation_id, client_request_id }`. Sin duplicado real, el flag no escribe nada. La entrada no
+se puede fabricar desde el cuerpo: el pago anterior lo determina el servidor.
+
+> **El aviso de duplicado NO es atómico, y es deliberado.** Dos pagos idénticos con **claves
+> distintas** enviados al mismo tiempo pueden pasar los dos la consulta y entrar los dos. Es un
+> aviso para el cajero, no una restricción del modelo: dos pagos iguales pueden ser legítimos
+> (dos recibos del mismo valor el mismo día). La garantía dura contra el reenvío la da la
+> **clave**, respaldada por el índice único. Si algún día se quisiera una restricción, tendría
+> que ser un bloqueo por cliente durante el registro, no esta consulta.
+
+Sin `client_request_id` (clientes anteriores de la API) el pago se registra como antes. Sólo
+aplica el aviso de duplicado; no hay protección contra el reenvío.
 
 **`PUT /api/billing/payments/{id}`** — `amount`, `payment_date`, `reference`, `notes`,
 `payment_method_id` y `method`, todos opcionales. La forma de pago **sólo cambia si se pide

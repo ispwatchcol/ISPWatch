@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Constants\Permissions;
+use App\Exceptions\PaymentRequestKeyMismatchException;
+use App\Exceptions\PossibleDuplicatePaymentException;
 use App\Models\Billing;
 use App\Models\Expense;
 use App\Models\Invoice;
@@ -658,6 +660,12 @@ class BillingController extends Controller
             // sigue valiendo para los clientes que aún no mandan el id.
             'payment_method_id' => ['nullable', 'integer', $this->tenantPaymentMethodRule($request)],
             'method' => 'required_without:payment_method_id|nullable|string|max:255',
+            // KAN-128 · clave de idempotencia que genera la pantalla al abrir
+            // el formulario. Opcional: los clientes que no la mandan siguen
+            // funcionando como antes, sólo que sin protección contra el reenvío.
+            'client_request_id' => 'nullable|string|max:64',
+            // El cajero vio el aviso de posible duplicado y registra igual.
+            'confirm_duplicate' => 'sometimes|boolean',
         ], [
             'customer_id.exists' => 'El cliente no pertenece a este operador.',
         ]);
@@ -688,8 +696,34 @@ class BillingController extends Controller
         $data['correlation_id'] = $correlacion;
         $data['source']         = 'payment';
 
+        // KAN-128 · Un reenvío con la misma clave devuelve el pago guardado, y
+        // un pago que parece el mismo dinero se avisa antes de entrar. Ver
+        // BillingService::registerPaymentOnce() para el orden y la carrera.
         try {
-            $payment = $this->billingService->registerPayment($data);
+            [$payment, $created] = $this->billingService->registerPaymentOnce(
+                $data,
+                $request->boolean('confirm_duplicate')
+            );
+        } catch (PossibleDuplicatePaymentException $e) {
+            return response()->json([
+                'code'           => 'possible_duplicate',
+                'message'        => $e->getMessage(),
+                'existing'       => $this->duplicateSummary($e->existing),
+                'window_minutes' => BillingService::DUPLICATE_WINDOW_MINUTES,
+                'correlation_id' => $correlacion,
+            ], 409);
+        } catch (PaymentRequestKeyMismatchException $e) {
+            return response()->json([
+                'code'           => 'request_key_mismatch',
+                'message'        => $e->getMessage(),
+                'existing'       => [
+                    'id'           => $e->existing->id,
+                    'amount'       => $e->existing->amount,
+                    'payment_date' => $e->existing->payment_date?->toDateString(),
+                    'reference'    => $e->existing->reference,
+                ],
+                'correlation_id' => $correlacion,
+            ], 422);
         } catch (\InvalidArgumentException $e) {
             // Forma de pago de otro tenant que se coló por un tenant_id del
             // cuerpo distinto al de la sesión: es un dato inválido, no un fallo.
@@ -716,16 +750,52 @@ class BillingController extends Controller
         // equipo: por eso sigue siendo 201, y el problema del router viaja
         // dentro del cuerpo en lugar de convertirse en un error HTTP que haría
         // creer al cajero que el pago no entró.
+        //
+        // En una repetición (`replayed`) NO se vuelve a llamar a la reconexión:
+        // la petición original ya la lanzó y quizá siga corriendo. Lo que se
+        // devuelve es una lectura de cómo quedó, sin red y sin SSH.
+        $reactivation = $created
+            ? $payment->reactivation
+            : $this->billingService->reconnectionSnapshotFor($payment);
+
         $body = $payment->load(['allocations', 'creator:id,name,user_name,user_lastname'])->toArray();
-        $body['reactivation']   = $payment->reactivation;
+        $body['reactivation']   = $reactivation;
         $body['correlation_id'] = $correlacion;
+        $body['replayed']       = !$created;
 
         // El botón de reintento sólo existe para quien puede ejecutarlo. Se
         // decide en el servidor: que el front lo esconda no es una protección.
-        $body['reactivation']['can_retry'] = ($payment->reactivation['pending'] ?? false)
+        $body['reactivation']['can_retry'] = ($reactivation['pending'] ?? false)
             && (bool) $request->user()?->hasPermission(Permissions::EXECUTE_MASS_ACTIONS);
 
-        return response()->json($body, 201);
+        if (!$created) {
+            $body['message'] = 'Este pago ya estaba registrado: no se cobró otra vez.';
+        }
+
+        return response()->json($body, $created ? 201 : 200);
+    }
+
+    /**
+     * Lo que el cajero necesita ver para decidir si es el mismo dinero: cuánto,
+     * de qué fecha, con qué comprobante, quién y cuándo lo registró.
+     */
+    private function duplicateSummary(Payment $payment): array
+    {
+        $creator = $payment->creator;
+
+        return [
+            'id'           => $payment->id,
+            'amount'       => $payment->amount,
+            'payment_date' => $payment->payment_date?->toDateString(),
+            'reference'    => $payment->reference,
+            'created_at'   => $payment->created_at?->toIso8601String(),
+            'creator'      => $creator ? [
+                'id'            => $creator->id,
+                'name'          => $creator->name,
+                'user_name'     => $creator->user_name,
+                'user_lastname' => $creator->user_lastname,
+            ] : null,
+        ];
     }
 
     /**

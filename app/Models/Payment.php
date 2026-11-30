@@ -33,6 +33,10 @@ class Payment extends Model
         // Orden cuya cartera creó el pago (KAN-124). Es lo único que la
         // cartera puede tocar: los abonos de Facturación van sin esta marca.
         'installation_id',
+        // Clave de idempotencia del recaudo (KAN-128): la genera la pantalla al
+        // abrir el formulario, y un reenvío con la misma clave devuelve este
+        // pago en vez de crear otro. Única por (tenant_id, client_request_id).
+        'client_request_id',
     ];
 
     protected $casts = [

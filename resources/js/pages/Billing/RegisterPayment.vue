@@ -5,6 +5,7 @@ import api, { apiClient } from '@/services/api'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import SearchableSelect from '@/components/SearchableSelect.vue'
+import { newRequestKey } from '@/utils/requestKey'
 
 const user = ref({})
 const customers = ref([])
@@ -12,6 +13,52 @@ const paymentMethods = ref([])
 const loading = ref(false)
 const successInfo = ref(null)
 const errorMsg = ref('')
+// Aviso neutro (ni éxito ni error): p. ej. «No se registró el pago».
+const noticeMsg = ref('')
+
+// ── Idempotencia del recaudo (KAN-128) ───────────────────────────────
+// La clave nace al ABRIR el formulario, no al enviar. Así, si la respuesta no
+// llega (504 mientras el servidor reconecta el router), pulsar otra vez manda
+// la MISMA clave y el servidor devuelve el pago que ya guardó en vez de
+// cobrarlo dos veces.
+//
+// Se cambia cuando empieza otro pago: tras un registro (nuevo o repetido),
+// tras «No registrar», al cambiar de cliente, y al editar monto, fecha,
+// referencia o forma de pago después de haberla enviado. Con otros datos ya
+// no es un reintento, y el servidor rechazaría la clave vieja con
+// `request_key_mismatch`.
+const requestKey = ref(newRequestKey())
+const keySent    = ref(false)
+const rotateKey  = () => {
+    requestKey.value = newRequestKey()
+    keySent.value = false
+}
+
+// Pago anterior que el servidor encontró parecido (409 `possible_duplicate`).
+const duplicate = ref(null)
+
+const NO_CONFIRMATION_MSG = 'No llegó la confirmación del servidor. Puede que el pago sí haya entrado: '
+    + 'vuelve a pulsar «Confirmar Recaudo». Es seguro, no se registra dos veces.'
+
+const money = (v) => Number(v ?? 0).toLocaleString('es-CO')
+
+// `payment_date` llega como AAAA-MM-DD: se arma la fecha local a mano para que
+// la zona horaria no la corra un día.
+const formatDate = (ymd) => {
+    if (!ymd) return '—'
+    const [y, m, d] = String(ymd).slice(0, 10).split('-').map(Number)
+    return new Date(y, m - 1, d).toLocaleDateString('es-CO', { day: 'numeric', month: 'long', year: 'numeric' })
+}
+
+const formatDateTime = (iso) => iso
+    ? new Date(iso).toLocaleString('es-CO', { dateStyle: 'medium', timeStyle: 'short' })
+    : '—'
+
+const personName = (p) => p
+    ? ([p.user_name, p.user_lastname].filter(Boolean).join(' ') || p.name || `Usuario #${p.id}`)
+    : 'Sin dato'
+
+const replayed = computed(() => successInfo.value?.replayed === true)
 
 const form = ref({
     customer_id: '',
@@ -165,7 +212,17 @@ const reconnectNotice = computed(() => {
 
 const customerLabel = (c) => `${c.name} ${c.last_name}`
 
-watch(() => form.value.customer_id, (val) => { if (val) getBalance() })
+watch(() => form.value.customer_id, (val) => {
+    // Un pago a otro cliente nunca es el reintento del anterior.
+    rotateKey()
+    if (val) getBalance()
+})
+
+// Cambiar los datos después de haber enviado la clave es otro pago.
+watch(
+    [() => form.value.amount, () => form.value.payment_date, () => form.value.reference, () => form.value.payment_method_id],
+    () => { if (keySent.value) rotateKey() }
+)
 
 const fetchCustomers = async () => {
     try {
@@ -212,7 +269,9 @@ const getBalance = async () => {
 }
 
 const submitPayment = () => {
+    if (loading.value) return
     errorMsg.value = ''
+    noticeMsg.value = ''
     successInfo.value = null
     // Un abono parcial cierra la factura y arrastra el faltante: eso cambia el
     // estado de mora del cliente, así que se confirma igual que el exceso.
@@ -244,21 +303,81 @@ const submitCreditUpdate = async () => {
     }
 }
 
-const doRegister = async () => {
+const clearAmountFields = () => {
+    form.value.amount = 0
+    form.value.reference = ''
+    form.value.notes = ''
+}
+
+/**
+ * Envía el pago con la clave del formulario. `confirmDuplicate` sólo lo manda
+ * el botón «Registrar de todas formas» del aviso de pago repetido.
+ */
+const doRegister = async ({ confirmDuplicate = false } = {}) => {
+    // Una sola petición en vuelo: el botón ya está deshabilitado, esto cubre
+    // el Enter del formulario y el doble clic que llega antes del repintado.
+    if (loading.value) return
+
     showPaymentModal.value = false
     loading.value = true
+    errorMsg.value = ''
+    noticeMsg.value = ''
+    keySent.value = true
+
     try {
-        const res = await billingService.registerPayment(form.value)
+        const res = await billingService.registerPayment({
+            ...form.value,
+            client_request_id: requestKey.value,
+            ...(confirmDuplicate ? { confirm_duplicate: true } : {}),
+        })
+        duplicate.value = null
+        // 201 (nuevo) o 200 `replayed` (ya estaba): en los dos el pago está
+        // guardado y lo que sigue es otro pago.
         successInfo.value = res.data
-        form.value.amount = 0
-        form.value.reference = ''
-        form.value.notes = ''
+        rotateKey()
+        clearAmountFields()
         getBalance()
     } catch (e) {
-        errorMsg.value = e.response?.data?.message || e.message || 'Error al registrar el pago.'
+        const status = e.response?.status
+        const data   = e.response?.data
+
+        if (status === 409 && data?.code === 'possible_duplicate') {
+            // Ni se limpia el formulario ni se cambia la clave: si el cajero
+            // confirma, se envía este mismo intento.
+            duplicate.value = data.existing
+            return
+        }
+
+        duplicate.value = null
+
+        if (!e.response || status === 502 || status === 503 || status === 504) {
+            // No se sabe si el pago entró. Formulario y clave intactos: el
+            // reintento es seguro porque el servidor reconoce la clave.
+            errorMsg.value = NO_CONFIRMATION_MSG
+        } else if (status >= 500) {
+            errorMsg.value = `${data?.message || 'No se pudo registrar el pago.'} `
+                + 'Puedes volver a intentarlo: es seguro, no se registra dos veces.'
+        } else if (status === 422 && data?.code === 'request_key_mismatch') {
+            const prev = data.existing ?? {}
+            errorMsg.value = `${data.message} Pago guardado: $${money(prev.amount)} del ${formatDate(prev.payment_date)}`
+                + (prev.reference ? `, referencia ${prev.reference}.` : '.')
+            // Lo que hay en pantalla es otro pago: el próximo envío lleva clave nueva.
+            rotateKey()
+        } else {
+            errorMsg.value = data?.message || e.message || 'Error al registrar el pago.'
+        }
     } finally {
         loading.value = false
     }
+}
+
+/** «No registrar»: el pago anterior ya es este dinero. No se envía nada. */
+const discardDuplicate = () => {
+    if (loading.value) return
+    duplicate.value = null
+    rotateKey()
+    clearAmountFields()
+    noticeMsg.value = 'No se registró el pago: el anterior ya cubre este recaudo.'
 }
 
 onMounted(() => {
@@ -285,16 +404,18 @@ onMounted(() => {
                             <!-- Customer Select -->
                             <div>
                                 <label class="block text-xs font-medium text-slate-500 dark:text-slate-400 uppercase tracking-widest mb-2">Cliente</label>
-                                <SearchableSelect
-                                    v-model="form.customer_id"
-                                    :items="customers"
-                                    item-key="user_id"
-                                    :item-label="customerLabel"
-                                    item-icon="bi-person"
-                                    placeholder="Seleccione un cliente"
-                                    search-placeholder="Buscar por nombre..."
-                                    :required="true"
-                                />
+                                <div data-testid="payment-customer">
+                                    <SearchableSelect
+                                        v-model="form.customer_id"
+                                        :items="customers"
+                                        item-key="user_id"
+                                        :item-label="customerLabel"
+                                        item-icon="bi-person"
+                                        placeholder="Seleccione un cliente"
+                                        search-placeholder="Buscar por nombre..."
+                                        :required="true"
+                                    />
+                                </div>
                                 <!-- Aviso de cliente cortado: se muestra al seleccionarlo, antes de cobrar -->
                                 <Transition name="fade">
                                     <div v-if="isSuspended"
@@ -319,7 +440,7 @@ onMounted(() => {
                                         <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
                                             <v-icon name="la-dollar-sign-solid" class="h-5 w-5 text-emerald-500" />
                                         </div>
-                                        <input v-model="form.amount" type="number" step="0.01"
+                                        <input v-model="form.amount" type="number" step="0.01" data-testid="payment-amount"
                                             class="block w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-gray-900 border-none rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 dark:text-white transition-all font-medium text-xl"
                                             placeholder="0.00" required>
                                     </div>
@@ -359,7 +480,7 @@ onMounted(() => {
                                         <div class="absolute inset-y-0 left-0 pl-4 flex items-center pointer-events-none">
                                             <v-icon name="bi-list-task" class="h-5 w-5 text-slate-400" />
                                         </div>
-                                        <input v-model="form.reference" type="text" class="block w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-gray-900 border-none rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 dark:text-white transition-all" placeholder="ID de transacción">
+                                        <input v-model="form.reference" type="text" data-testid="payment-reference" class="block w-full pl-11 pr-4 py-3 bg-slate-50 dark:bg-gray-900 border-none rounded-2xl focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500 dark:text-white transition-all" placeholder="ID de transacción">
                                     </div>
                                 </div>
                             </div>
@@ -371,12 +492,20 @@ onMounted(() => {
                             </div>
 
                             <!-- Error message -->
-                            <div v-if="errorMsg" class="flex items-center gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-2xl px-4 py-3 text-sm text-red-700 dark:text-red-400">
+                            <div v-if="errorMsg" data-testid="payment-error" role="alert"
+                                class="flex items-center gap-3 bg-red-50 dark:bg-red-900/20 border border-red-200 dark:border-red-800 rounded-2xl px-4 py-3 text-sm text-red-700 dark:text-red-400">
                                 <span class="text-lg">⚠</span>
                                 {{ errorMsg }}
                             </div>
 
-                            <button type="submit" :disabled="loading"
+                            <!-- Aviso neutro: p. ej. tras «No registrar» -->
+                            <div v-if="noticeMsg" data-testid="payment-notice" role="status"
+                                class="flex items-center gap-3 bg-slate-100 dark:bg-gray-900 border border-slate-200 dark:border-gray-700 rounded-2xl px-4 py-3 text-sm text-slate-700 dark:text-slate-300">
+                                <v-icon name="bi-info-circle" class="w-5 h-5 shrink-0" />
+                                {{ noticeMsg }}
+                            </div>
+
+                            <button type="submit" :disabled="loading" data-testid="payment-submit"
                                 class="w-full py-4 bg-emerald-600 hover:bg-emerald-700 text-white font-medium text-lg rounded-2xl transition-all shadow-lg shadow-emerald-500/25 dark:shadow-none disabled:bg-slate-300 dark:disabled:bg-slate-800 flex items-center justify-center gap-2">
                                 <v-icon v-if="loading" name="bi-arrow-repeat" class="w-6 h-6 animate-spin" />
                                 {{ loading ? 'Procesando...' : 'Confirmar Recaudo' }}
@@ -385,10 +514,24 @@ onMounted(() => {
                     </div>
 
                     <!-- Success Alert -->
-                    <div v-if="successInfo" class="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800 p-6 rounded-3xl">
+                    <div v-if="successInfo" data-testid="payment-success"
+                        class="bg-emerald-50 dark:bg-emerald-900/20 border border-emerald-100 dark:border-emerald-800 p-6 rounded-3xl">
                         <div class="flex items-center gap-4">
                             <v-icon name="bi-check-circle-fill" class="w-10 h-10 text-emerald-500" />
-                            <div>
+                            <!--
+                                Repetición (KAN-128): el servidor reconoció la
+                                clave del formulario y devolvió el pago que ya
+                                había guardado. Se dice en voz alta para que el
+                                cajero no lo cobre por tercera vez.
+                            -->
+                            <div v-if="replayed" data-testid="payment-replayed">
+                                <h4 class="font-medium text-emerald-800 dark:text-emerald-400 text-lg">Este pago ya estaba registrado</h4>
+                                <p class="text-emerald-700 dark:text-emerald-500 text-sm">
+                                    No se cobró otra vez. Se registró el {{ formatDateTime(successInfo.created_at) }}:
+                                    ${{ money(successInfo.amount) }} del {{ formatDate(successInfo.payment_date) }}<span v-if="successInfo.reference">, referencia {{ successInfo.reference }}</span>.
+                                </p>
+                            </div>
+                            <div v-else>
                                 <h4 class="font-medium text-emerald-800 dark:text-emerald-400 text-lg">Pago Registrado</h4>
                                 <p class="text-emerald-700 dark:text-emerald-500 text-sm">Se aplicó abono a {{ successInfo.allocations?.length }} facturas.</p>
                             </div>
@@ -552,9 +695,50 @@ onMounted(() => {
         confirm-text="Registrar de todos modos"
         cancel-text="Cancelar"
         :loading="loading"
-        @confirm="doRegister"
+        @confirm="doRegister()"
         @cancel="showPaymentModal = false"
     />
+
+    <!--
+        Posible pago repetido (KAN-128). El servidor encontró un pago del mismo
+        cliente, monto y fecha con la misma referencia (o sin referencia y de
+        hace unos minutos). Se muestra el pago anterior completo, porque el
+        cajero sólo puede decidir si es el mismo dinero viéndolo. Cerrar el
+        modal equivale a «No registrar».
+    -->
+    <ConfirmModal
+        :visible="!!duplicate"
+        variant="warning"
+        title="Posible pago repetido"
+        confirm-text="Registrar de todas formas"
+        cancel-text="No registrar"
+        loading-text="Registrando…"
+        :loading="loading"
+        @confirm="doRegister({ confirmDuplicate: true })"
+        @cancel="discardDuplicate"
+    >
+        <div v-if="duplicate" data-testid="duplicate-warning" class="space-y-3 text-sm text-gray-700 dark:text-gray-300">
+            <p>
+                Este cliente ya tiene un pago por el mismo valor y la misma fecha<span v-if="duplicate.reference"> con la misma referencia</span><span v-else>, registrado hace unos minutos</span>.
+                ¿Es el mismo dinero?
+            </p>
+            <dl class="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg border border-yellow-200 dark:border-yellow-800 bg-yellow-50 dark:bg-yellow-900/20 p-3">
+                <dt class="text-gray-500 dark:text-gray-400">Monto</dt>
+                <dd data-testid="duplicate-amount" class="font-medium">${{ money(duplicate.amount) }}</dd>
+                <dt class="text-gray-500 dark:text-gray-400">Fecha del pago</dt>
+                <dd data-testid="duplicate-date">{{ formatDate(duplicate.payment_date) }}</dd>
+                <dt class="text-gray-500 dark:text-gray-400">Referencia</dt>
+                <dd data-testid="duplicate-reference">{{ duplicate.reference || 'Sin referencia' }}</dd>
+                <dt class="text-gray-500 dark:text-gray-400">Registrado por</dt>
+                <dd data-testid="duplicate-creator">{{ personName(duplicate.creator) }}</dd>
+                <dt class="text-gray-500 dark:text-gray-400">Registrado el</dt>
+                <dd data-testid="duplicate-created-at">{{ formatDateTime(duplicate.created_at) }}</dd>
+            </dl>
+            <p class="text-xs text-gray-500 dark:text-gray-400">
+                Si el cliente de verdad pagó dos veces, usa «Registrar de todas formas»: queda constancia de quién lo registró.
+            </p>
+        </div>
+    </ConfirmModal>
 </template>
 
 <style scoped>
