@@ -509,6 +509,17 @@ class SupportTicket extends Model
         return $this->belongsTo(Sectorial::class, 'sectorial_id');
     }
 
+    /**
+     * Eventos del historial, para LEER. Lo usa la exportación de tickets
+     * (KAN-129) para las horas en espera y las reaperturas; quien la cargue
+     * filtra y ordena en el `with()`. El historial se escribe sólo con
+     * `SupportTicketHistory::registrar()`.
+     */
+    public function historyEvents()
+    {
+        return $this->hasMany(SupportTicketHistory::class, 'support_ticket_id');
+    }
+
     // ── Scopes ───────────────────────────────────────────────────────────
     //
     // Reciben el CÓDIGO, como siempre, pero filtran por la clave foránea. Un

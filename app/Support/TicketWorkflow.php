@@ -338,6 +338,16 @@ class TicketWorkflow
         return array_values(array_diff($todos, self::TERMINALES));
     }
 
+    /**
+     * ¿Es una de las esperas que PAUSAN el trabajo? Sólo lectura: lo usa el
+     * tablero de tickets (KAN-129) para medir cuánto estuvo un ticket en
+     * espera. No decide ninguna transición.
+     */
+    public static function esPausa(?string $code): bool
+    {
+        return $code !== null && in_array($code, self::PAUSAS, true);
+    }
+
     /** ¿Existe este código en la matriz? */
     public static function conocido(?string $code): bool
     {

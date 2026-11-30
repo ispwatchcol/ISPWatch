@@ -3167,6 +3167,7 @@ mismo conjunto.
 | Parámetro | Valor | Efecto |
 |---|---|---|
 | `status`, `priority`, `category` | código del catálogo (o `all`) | Un código inexistente no devuelve nada; no se ignora |
+| `status_group` | `nuevo`, `en_curso`, `en_espera`, `para_cerrar`, `cerrado` | Grupo de estado (`TicketWorkflow::GRUPOS`), igual en el flujo simple y el formal. Otro valor → 422. KAN-129 |
 | `subject_id` | id, `other` o `all` | `other` = asunto escrito a mano |
 | `staff_id` | id, `unassigned` o `all` | Técnico asignado |
 | `router_id` | id | Router de la **ficha del cliente** (infraestructura) |
@@ -3180,17 +3181,31 @@ Los tickets **archivados** no entran en ninguno de los dos.
 
 ```json
 {
-  "resolution_time": { "count": 10, "avg_hours": 5.5, "median_hours": 5.5, "p90_hours": 9.1, "p95_hours": 9.55, "excluded": 0 },
+  "resolution_time": { "count": 10, "avg_hours": 5.5, "median_hours": 5.5, "p90_hours": 9.1, "p95_hours": 9.55, "excluded": 0, "from_closure": 2 },
   "closure_time":    { "count": 8,  "avg_hours": 30.2, "median_hours": 24.0, "p90_hours": 60.4, "p95_hours": 71.0, "excluded": 0 },
+  "workflow_mode": "formal",
   "timezone": "America/Bogota",
   "filters": { "router_id": "3" },
   "filter_options": { "routers": [{ "id": 3, "name": "Torre Norte" }], "sectorials": [{ "id": 7, "name": "Nodo Centro" }] }
 }
 ```
 
-- Tiempos desde `created_at` hasta `resolved_at` (resolución) y hasta `closed_at` (cierre), en
-  **horas** con dos decimales. Percentiles por interpolación lineal, el método `PERCENTILE.INC`
-  de Excel, para que el cliente obtenga la misma cifra al recalcular sobre la exportación.
+- Tiempos de **calendario** desde `created_at`, en **horas** con dos decimales; las esperas
+  (`pendiente_*`, `no_fue_posible_contactar`) cuentan. Percentiles por interpolación lineal, el
+  método `PERCENTILE.INC` de Excel, para que el cliente obtenga la misma cifra al recalcular sobre
+  la exportación. Definiciones sobre el flujo de `main` (KAN-129, ARQUITECTURA § 15.9):
+  - `resolution_time` (**solución**): hasta `resolved_at` (primer «Servicio restablecido») o, si
+    no lo hay, hasta `closed_at` de un ticket hoy en `cerrado`/`closed` — el caso del flujo
+    simple. `from_closure` cuenta cuántos se midieron así.
+  - `closure_time` (**cierre**): hasta `closed_at`, sólo tickets **hoy** cerrados. Un reabierto vivo
+    no entra; uno reabierto y vuelto a cerrar se mide hasta el último cierre.
+  - `resolved_this_month`: tickets cuyo momento de solución cae en el mes de Bogotá, estén donde
+    estén hoy.
+  - `by_status`: en un ISP **simple**, con las etiquetas cortas («Abierto», «En proceso»…) y las
+    filas del mismo nombre sumadas. `workflow_mode` dice cuál aplica.
+- **Tenant.** Siempre el de la sesión. Un usuario **sin** `tenant_id` recibe **403**
+  (`error: tenant_required`), salvo en `statistics` el superadministrador de plataforma
+  (`users.is_superadmin`), que conserva el tablero de todos los ISP. `export` exige ISP siempre.
 - Sin tickets en la distribución, los valores son `null`, no `0`.
 - `excluded`: duraciones negativas (resolución anterior al radicado, por datos importados) que se
   descartan para no mover la mediana en silencio.
@@ -3204,10 +3219,21 @@ Los tickets **archivados** no entran en ninguno de los dos.
 exports de Finanzas, `ExportsCsv`). Nombre `tickets-YYYY-MM-DD.csv`. Columnas: ticket, creado,
 estado (etiqueta y código), prioridad, categoría, asunto, descripción, cliente, cédula, router,
 sectorial, técnico, los cinco campos del diagnóstico **con etiqueta y código por separado** (la
-etiqueta es editable; el código no), resuelto, cerrado, horas hasta resolución y hasta cierre,
-número de intervenciones, sin cobro y su motivo. Las fechas van en **America/Bogota** y la zona va
-en la cabecera de la columna. El texto libre se neutraliza contra inyección de fórmulas: una
-celda que empieza por `=`, `+`, `-`, `@` sale con un apóstrofo delante.
+etiqueta es editable; el código no), resuelto, cerrado, horas hasta solución y **con qué se midió**
+(`restablecimiento` o `cierre`), horas hasta cierre (vacío si hoy no está cerrado), **horas en
+espera** (reconstruidas del historial; informativas, no se restan), **reaperturas**, número de
+intervenciones, sin cobro y su motivo. En un ISP simple, «Estado» lleva la etiqueta corta y
+«Código estado» el código. Las fechas van en **America/Bogota** y la zona va en la cabecera de la
+columna; «Cerrado» es el último cierre registrado (en un reabierto, el anterior).
+
+- **Streaming, sin tope de filas.** `ExportsCsv::streamCsv()` recorre la consulta con
+  `lazy(500)` (lotes de 500, con los `with()` aplicados por lote) y escribe a la salida a medida
+  que lee: la memoria no crece con el ISP y no hay un máximo de filas.
+- **Inyección de fórmulas.** Todo texto libre pasa por `csvText()`: una celda que empieza por `=`,
+  `+`, `-`, `@`, tabulador o retorno sale con un apóstrofo delante, que Excel muestra como texto.
+  Los importes y las fechas no se tocan.
+- **Sin columnas sensibles**: ni contraseñas ni tokens. La cédula va completa, como en la ficha
+  del ticket (`customer-context`), que tampoco la enmascara.
 
 ---
 

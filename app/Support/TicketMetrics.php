@@ -59,6 +59,53 @@ final class TicketMetrics
     }
 
     /**
+     * Minutos que un ticket pasó en un estado de ESPERA (`TicketWorkflow::esPausa`)
+     * entre `$desde` y `$hasta` (KAN-129).
+     *
+     * Es INFORMATIVO: los tiempos del tablero son de calendario y las esperas
+     * cuentan (decisión de KAN-129; el tiempo neto queda en MEJORAS P-136
+     * hasta que el cliente diga qué esperas son imputables). Este número dice
+     * cuánto pesaron, para que quien lea la exportación lo vea.
+     *
+     * Se reconstruye del historial: `$estadoInicial` es el estado al radicar y
+     * cada cambio es `[instante, estado nuevo]`, en orden. Un ticket sin
+     * historial de estados (anterior al historial) da 0: no se inventa.
+     *
+     * @param  array<int, array{0: \DateTimeInterface|string, 1: ?string}>  $cambios
+     */
+    public static function minutosEnEspera(
+        \DateTimeInterface|string $desde,
+        ?string $estadoInicial,
+        array $cambios,
+        \DateTimeInterface|string $hasta,
+    ): int {
+        $aCarbon = fn ($v) => $v instanceof \DateTimeInterface
+            ? \Illuminate\Support\Carbon::instance($v)
+            : \Illuminate\Support\Carbon::parse($v, 'UTC');
+
+        $fin = $aCarbon($hasta);
+        $estado = $estadoInicial;
+        $tramoDesde = $aCarbon($desde);
+        $total = 0;
+
+        foreach ([...$cambios, [$fin, null]] as [$instante, $nuevo]) {
+            $momento = $aCarbon($instante);
+            if ($momento->greaterThan($fin)) {
+                $momento = $fin;
+            }
+
+            if (TicketWorkflow::esPausa($estado) && $momento->greaterThan($tramoDesde)) {
+                $total += (int) $tramoDesde->diffInMinutes($momento);
+            }
+
+            $estado = $nuevo;
+            $tramoDesde = $momento;
+        }
+
+        return $total;
+    }
+
+    /**
      * Resumen de una distribución de duraciones expresadas en MINUTOS,
      * devuelto en HORAS con dos decimales.
      *

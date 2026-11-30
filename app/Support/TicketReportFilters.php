@@ -5,6 +5,7 @@ namespace App\Support;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
 
 /**
  * Filtros compartidos por el tablero y la exportación de tickets (PR #7).
@@ -34,6 +35,10 @@ final class TicketReportFilters
     {
         return $request->validate([
             'status'       => ['nullable', 'string', 'max:60'],
+            // KAN-129 · Grupo de estado (nuevo, en curso, en espera, para
+            // cerrar, cerrado). Es lo que se entiende en los dos modos: en el
+            // simple los 22 códigos del formal no significan nada para nadie.
+            'status_group' => ['nullable', Rule::in(array_keys(TicketWorkflow::ETIQUETAS_DE_GRUPO))],
             'priority'     => ['nullable', 'string', 'max:60'],
             'category'     => ['nullable', 'string', 'max:60'],
             'subject_id'   => ['nullable', 'regex:/^(all|other|\d+)$/'],
@@ -66,6 +71,16 @@ final class TicketReportFilters
                 // en vez de ignorarse y devolverlos todos.
                 $query->where($columna, $catalogos->id($tabla, $valor));
             }
+        }
+
+        if (! empty($f['status_group'])) {
+            // Los códigos del grupo que existen en el catálogo de este ISP.
+            // Un grupo sin ninguno no devuelve tickets: `whereIn([])` es falso.
+            $ids = array_values(array_filter(array_map(
+                fn (string $code) => $catalogos->id(TicketCatalogs::STATUS, $code),
+                TicketWorkflow::codigosDelGrupo($f['status_group']),
+            )));
+            $query->whereIn('status_id', $ids);
         }
 
         $asunto = $f['subject_id'] ?? null;

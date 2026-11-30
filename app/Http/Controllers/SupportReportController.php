@@ -5,9 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\Router;
 use App\Models\Sectorial;
 use App\Models\SupportTicket;
+use App\Models\SupportTicketHistory;
 use App\Support\TicketCatalogs;
 use App\Support\TicketMetrics;
 use App\Support\TicketReportFilters;
+use App\Support\TicketWorkflow;
 use App\Traits\ExportsCsv;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -15,7 +17,8 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
- * Tablero y exportación de tickets — PR #7 del seguimiento de CNO.
+ * Tablero y exportación de tickets — PR #7 del seguimiento de CNO, portado a
+ * `main` en KAN-129 (desde 704cb65) y remapeado al flujo de tickets de `main`.
  *
  *   · F1-19 · mediana, P90 y P95 además del promedio (§ 17).
  *   · F1-18 · exportación completa, filtrable por infraestructura (§ 19.10).
@@ -26,13 +29,27 @@ use Illuminate\Support\Facades\DB;
  * filtros de `TicketReportFilters` para que lo que se ve y lo que se descarga
  * salgan del mismo conjunto.
  *
+ * QUÉ SE MIDE (ARQUITECTURA § 15.9). Horas de CALENDARIO desde el radicado; las
+ * esperas (`pendiente_*`, `no_fue_posible_contactar`) cuentan.
+ *
+ *   · Solución: hasta `resolved_at` (lo estampa `servicio_restablecido`, una
+ *     sola vez: la PRIMERA solución) o, si no lo hay, hasta el `closed_at` de
+ *     un ticket que hoy está cerrado. Sin esa caída el modo simple —que cierra
+ *     desde «En proceso» sin pasar por restablecido— no tendría tiempos.
+ *   · Cierre: hasta `closed_at`, sólo de tickets HOY cerrados. La reapertura no
+ *     borra `closed_at` (§ 19.5), así que un reabierto vivo tiene uno viejo.
+ *
+ * Este controlador sólo LEE: no mueve estados ni escribe historial.
+ *
  * Los tickets ARCHIVADOS no entran en ninguna de las dos: `SupportTicket` usa
- * SoftDeletes y archivar es, para el negocio, sacarlo de la operación. Es lo
- * mismo que ya hacía el tablero antes de este PR (TicketArchivingTest).
+ * SoftDeletes y archivar es, para el negocio, sacarlo de la operación.
  */
 class SupportReportController extends Controller
 {
     use ExportsCsv;
+
+    /** Estados en los que un ticket está HOY cerrado (no `duplicado`). */
+    private const CERRADOS = [TicketWorkflow::CERRADO, TicketWorkflow::CLOSED];
 
     public function __construct(private readonly TicketCatalogs $catalogs)
     {
@@ -41,12 +58,22 @@ class SupportReportController extends Controller
     /**
      * Tablero. Conserva TODAS las claves que devolvía antes (la pantalla y las
      * pruebas las leen) y añade `resolution_time`, `closure_time`,
-     * `timezone`, `filters` y `filter_options`.
+     * `workflow_mode`, `timezone`, `filters` y `filter_options`.
      */
     public function statistics(Request $request)
     {
+        $usuario = $request->user();
+        $tenantId = $usuario?->tenant_id;
+
+        // Sin ISP sólo pasa el superadministrador de PLATAFORMA (marca
+        // `users.is_superadmin`), que ya veía este tablero sobre todos los ISP.
+        // Cualquier otro usuario sin tenant recibe 403, no los datos de todos.
+        if (! $tenantId && $usuario?->getAttribute('is_superadmin') !== true) {
+            return $this->sinIsp();
+        }
+
         $filtros = TicketReportFilters::validar($request);
-        $tenantId = $request->user()?->tenant_id;
+        $modo = TicketWorkflow::modoDelTenant($tenantId);
 
         $baseQuery = $this->consultaBase($tenantId, $filtros);
 
@@ -59,18 +86,24 @@ class SupportReportController extends Controller
         $openTickets = (clone $baseQuery)->whereIn('status_id', $idsDe(SupportTicket::STATUS_OPEN))->count();
         $inProgressTickets = (clone $baseQuery)->whereIn('status_id', $idsDe(SupportTicket::STATUS_IN_PROGRESS))->count();
 
-        // «Este mes» es el mes de BOGOTÁ (F1-20). Con `now()` en UTC, de las
-        // 19:00 del último día en adelante el tablero ya contaba el mes siguiente.
+        // «Resueltos este mes»: tickets cuya SOLUCIÓN cae en el mes de Bogotá
+        // (F1-20), estén hoy donde estén. Antes exigía además estar en un
+        // estado «resuelto», lo que dejaba fuera lo ya cerrado y, en el modo
+        // simple, prácticamente todo.
         $ahora = Carbon::now(TicketMetrics::ZONA);
-        $resolvedThisMonth = (clone $baseQuery)->whereIn('status_id', $idsDe(SupportTicket::STATUS_RESOLVED))
-            ->where('resolved_at', '>=', $ahora->copy()->startOfMonth()->utc())
+        $inicioDelMes = $ahora->copy()->startOfMonth()->utc();
+        $cerrados = $this->idsCerrados();
+        $resolvedThisMonth = (clone $baseQuery)
+            ->where(fn ($q) => $q->where('resolved_at', '>=', $inicioDelMes)
+                ->orWhere(fn ($q) => $q->whereNull('resolved_at')
+                    ->whereIn('status_id', $cerrados)
+                    ->where('closed_at', '>=', $inicioDelMes)))
             ->count();
 
         [$resolucion, $cierre] = $this->distribucionesDeTiempo($baseQuery);
 
         // Se conserva el número que la pantalla mostraba antes —días, un
-        // decimal— pero ahora sale de la MISMA distribución que los percentiles.
-        // Antes se sumaba `diffInDays()` ticket a ticket.
+        // decimal— pero sale de la MISMA distribución que los percentiles.
         $avgResolutionTime = $resolucion['avg_hours'] === null ? 0 : round($resolucion['avg_hours'] / 24, 1);
 
         $distribucion = fn (string $columna, string $tabla, string $clave) =>
@@ -81,7 +114,7 @@ class SupportReportController extends Controller
                 ->map(fn ($item) => [
                     $clave  => $this->catalogs->label($tabla, (int) $item->{$columna}),
                     'code'  => $this->catalogs->code($tabla, (int) $item->{$columna}),
-                    'count' => $item->count,
+                    'count' => (int) $item->count,
                 ]);
 
         // Tendencia mensual (últimos 6 meses), con los meses de Bogotá.
@@ -111,10 +144,14 @@ class SupportReportController extends Controller
             'resolution_time'     => $resolucion,
             'closure_time'        => $cierre,
             'by_priority'         => $distribucion('priority_id', TicketCatalogs::PRIORITY, 'priority'),
-            'by_status'           => $distribucion('status_id', TicketCatalogs::STATUS, 'status'),
+            'by_status'           => $this->porEstadoSegunModo(
+                $distribucion('status_id', TicketCatalogs::STATUS, 'status'),
+                $modo,
+            ),
             'by_category'         => $distribucion('category_id', TicketCatalogs::CATEGORY, 'category'),
             'monthly_trend'       => $monthlyTrend,
             'recent_tickets'      => $recentTickets,
+            'workflow_mode'       => $modo,
             'timezone'            => TicketMetrics::ZONA,
             'filters'             => array_filter($filtros, fn ($v) => $v !== null && $v !== ''),
             'filter_options'      => $this->opcionesDeFiltro($tenantId),
@@ -124,20 +161,39 @@ class SupportReportController extends Controller
     /**
      * Exportación CSV de TODOS los tickets del filtro, no de una página.
      *
-     * «Completa» (§ 19.10) quiere decir que el archivo trae lo que el
-     * expediente sabe del ticket: cliente, infraestructura, técnico, el
-     * diagnóstico con código y etiqueta, los tiempos y la cantidad de
-     * intervenciones. El código va aparte de la etiqueta porque la etiqueta es
-     * editable (R1) y el código no: quien cruce el archivo con otro sistema
-     * necesita el que no cambia.
+     * Va por STREAMING (`ExportsCsv::streamCsv`, `lazy(500)`): no hay tope de
+     * filas y la memoria no crece con el ISP. Sin contraseñas ni tokens; el
+     * texto libre se neutraliza contra inyección de fórmulas (`csvText`).
+     *
+     * El código va aparte de la etiqueta porque la etiqueta es editable (R1) y
+     * el código no: quien cruce el archivo con otro sistema necesita el que no
+     * cambia.
      */
     public function export(Request $request)
     {
-        $filtros = TicketReportFilters::validar($request);
+        // Un archivo con los tickets de TODOS los ISP no se genera nunca: la
+        // exportación exige un ISP en la sesión, también al superadministrador.
         $tenantId = $request->user()?->tenant_id;
+        if (! $tenantId) {
+            return $this->sinIsp();
+        }
+
+        $filtros = TicketReportFilters::validar($request);
+        $modo = TicketWorkflow::modoDelTenant($tenantId);
 
         $query = $this->consultaBase($tenantId, $filtros)
-            ->with(['user.customerProfile.router', 'staff', 'sectorial'])
+            ->with([
+                'user.customerProfile.router', 'staff', 'sectorial',
+                // Alta, cambios de estado y reaperturas, en orden: de ahí salen
+                // las horas en espera y las reaperturas. Se cargan por lote.
+                'historyEvents' => fn ($q) => $q
+                    ->whereIn('event_type', [
+                        SupportTicketHistory::CREATED,
+                        SupportTicketHistory::STATUS,
+                        SupportTicketHistory::REOPENED,
+                    ])
+                    ->orderBy('created_at')->orderBy('id'),
+            ])
             ->withCount('interventions')
             ->orderBy('created_at', 'desc')
             ->orderBy('id', 'desc');
@@ -161,23 +217,28 @@ class SupportReportController extends Controller
         }
         array_push(
             $columnas,
-            "Resuelto ({$zona})", "Cerrado ({$zona})", 'Horas hasta resolución', 'Horas hasta cierre',
+            "Resuelto ({$zona})", "Cerrado ({$zona})",
+            'Horas hasta solución', 'Solución medida por', 'Horas hasta cierre',
+            'Horas en espera', 'Reaperturas',
             'Intervenciones', 'Sin cobro', 'Motivo sin cobro',
         );
 
         $nombreArchivo = 'tickets-' . Carbon::now($zona)->format('Y-m-d') . '.csv';
 
-        return $this->streamCsv($nombreArchivo, $columnas, $query, function (SupportTicket $t) use ($diagnostico, $zona) {
+        return $this->streamCsv($nombreArchivo, $columnas, $query, function (SupportTicket $t) use ($diagnostico, $zona, $modo) {
             $perfil = $t->user?->customerProfile;
             $cliente = $perfil
                 ? trim(($perfil->name ?? '') . ' ' . ($perfil->last_name ?? ''))
                 : trim(($t->user?->user_name ?? '') . ' ' . ($t->user?->user_lastname ?? ''));
             $tecnico = $t->staff ? trim(($t->staff->user_name ?? '') . ' ' . ($t->staff->user_lastname ?? '')) : '';
 
+            $estadoVisible = (TicketWorkflow::esSimple($modo) ? TicketWorkflow::etiquetaSimple($t->status) : null)
+                ?? $t->status_label;
+
             $fila = [
                 $t->id,
                 $this->csvDateTime($t->created_at, $zona),
-                $this->csvText($t->status_label),
+                $this->csvText($estadoVisible),
                 $t->status,
                 $this->csvText($t->priority_label),
                 $this->csvText($t->category_label),
@@ -196,12 +257,27 @@ class SupportReportController extends Controller
                 $fila[] = $diag[$campo]['code'] ?? '';
             }
 
+            $cerradoHoy = in_array($t->status, self::CERRADOS, true);
+            [$solucion, $medidaPor] = $this->momentoDeSolucion($t->resolved_at, $t->closed_at, $cerradoHoy);
+
+            $eventos = $t->historyEvents;
+            $minutosEspera = TicketMetrics::minutosEnEspera(
+                $t->created_at,
+                $this->estadoInicial($eventos),
+                $eventos->where('event_type', SupportTicketHistory::STATUS)
+                    ->map(fn ($e) => [$e->created_at, $e->new_value])->values()->all(),
+                $cerradoHoy && $t->closed_at ? $t->closed_at : Carbon::now(),
+            );
+
             array_push(
                 $fila,
                 $this->csvDateTime($t->resolved_at, $zona),
                 $this->csvDateTime($t->closed_at, $zona),
-                $this->horasEntre($t->created_at, $t->resolved_at),
-                $this->horasEntre($t->created_at, $t->closed_at),
+                $this->horasEntre($t->created_at, $solucion),
+                $medidaPor === null ? '' : ($medidaPor === 'closure' ? 'cierre' : 'restablecimiento'),
+                $cerradoHoy ? $this->horasEntre($t->created_at, $t->closed_at) : '',
+                number_format($minutosEspera / 60, 2, ',', ''),
+                $eventos->where('event_type', SupportTicketHistory::REOPENED)->count(),
                 $t->interventions_count,
                 $t->no_charge ? 'Sí' : 'No',
                 $this->csvText($t->no_charge_reason),
@@ -212,6 +288,15 @@ class SupportReportController extends Controller
     }
 
     // ── Internos ─────────────────────────────────────────────────────────
+
+    private function sinIsp()
+    {
+        return response()->json([
+            'message' => 'Tu usuario no pertenece a ningún ISP: el tablero y la exportación de tickets '
+                . 'son siempre de un ISP.',
+            'error'   => 'tenant_required',
+        ], 403);
+    }
 
     /** @param  array<string, mixed>  $filtros */
     private function consultaBase(?int $tenantId, array $filtros): Builder
@@ -227,58 +312,144 @@ class SupportReportController extends Controller
         return TicketReportFilters::aplicar($query, $filtros, $this->catalogs);
     }
 
+    /** @return array<int, int> ids de `cerrado` y `closed` */
+    private function idsCerrados(): array
+    {
+        return array_values(array_filter(array_map(
+            fn (string $code) => $this->catalogs->id(TicketCatalogs::STATUS, $code),
+            self::CERRADOS,
+        )));
+    }
+
     /**
-     * Distribuciones de «radicado → resuelto» y «radicado → cerrado».
+     * Momento de solución de un ticket y con qué se midió.
+     *
+     *   · `resolved_at` si existe: el PRIMER restablecimiento. Un ticket que se
+     *     reabre y se vuelve a restablecer conserva el primero (§ 19.5).
+     *   · si no, el `closed_at` de un ticket HOY cerrado: es el caso del modo
+     *     simple (y del cierre desde solución temporal en el formal). Como
+     *     `closed_at` se reescribe en cada cierre, aquí cuenta el ÚLTIMO.
+     *
+     * @return array{0: mixed, 1: ?string} [instante, 'restoration'|'closure'|null]
+     */
+    private function momentoDeSolucion($resueltoEl, $cerradoEl, bool $cerradoHoy): array
+    {
+        if ($resueltoEl) {
+            return [$resueltoEl, 'restoration'];
+        }
+
+        if ($cerradoHoy && $cerradoEl) {
+            return [$cerradoEl, 'closure'];
+        }
+
+        return [null, null];
+    }
+
+    /**
+     * Distribuciones de «radicado → solución» y «radicado → cierre vigente».
      *
      * Son los dos tiempos del § 17 que el modelo registra hoy. Primera
      * atención, diagnóstico, asignación y llegada no tienen timestamp propio
      * todavía, y fabricarlos desde el historial sería inventar una definición
      * que el cliente no ha dado.
      *
-     * Una duración negativa (fecha de resolución anterior a la de radicado, por
-     * datos importados) se descarta y se cuenta aparte: meterla movería la
-     * mediana sin que nadie lo notara.
+     * Una duración negativa (fecha anterior a la de radicado, por datos
+     * importados) se descarta y se cuenta aparte: meterla movería la mediana
+     * sin que nadie lo notara.
      *
      * @return array{0: array<string, mixed>, 1: array<string, mixed>}
      */
     private function distribucionesDeTiempo(Builder $baseQuery): array
     {
+        $cerrados = $this->idsCerrados();
+
         $filas = (clone $baseQuery)
-            ->where(fn ($q) => $q->whereNotNull('resolved_at')->orWhereNotNull('closed_at'))
+            ->where(fn ($q) => $q->whereNotNull('resolved_at')
+                ->orWhere(fn ($q) => $q->whereNotNull('closed_at')->whereIn('status_id', $cerrados)))
             ->toBase()
-            ->select(['created_at', 'resolved_at', 'closed_at'])
+            ->select(['created_at', 'resolved_at', 'closed_at', 'status_id'])
             ->get();
 
-        $resolucion = $cierre = [];
+        $minutos = ['resolution' => [], 'closure' => []];
         $descartadas = ['resolution' => 0, 'closure' => 0];
+        $porCierre = 0;
+
+        $medir = function (string $clave, $desde, $hasta) use (&$minutos, &$descartadas): bool {
+            $m = Carbon::parse($desde, 'UTC')->diffInMinutes(Carbon::parse($hasta, 'UTC'), false);
+
+            if ($m < 0) {
+                $descartadas[$clave]++;
+
+                return false;
+            }
+
+            $minutos[$clave][] = $m;
+
+            return true;
+        };
 
         foreach ($filas as $fila) {
-            foreach (['resolved_at' => 'resolution', 'closed_at' => 'closure'] as $columna => $clave) {
-                if ($fila->{$columna} === null) {
-                    continue;
-                }
+            $cerradoHoy = in_array((int) $fila->status_id, $cerrados, true);
 
-                $minutos = Carbon::parse($fila->created_at, 'UTC')
-                    ->diffInMinutes(Carbon::parse($fila->{$columna}, 'UTC'), false);
+            [$solucion, $medidaPor] = $this->momentoDeSolucion($fila->resolved_at, $fila->closed_at, $cerradoHoy);
+            if ($solucion !== null && $medir('resolution', $fila->created_at, $solucion) && $medidaPor === 'closure') {
+                $porCierre++;
+            }
 
-                if ($minutos < 0) {
-                    $descartadas[$clave]++;
-
-                    continue;
-                }
-
-                if ($clave === 'resolution') {
-                    $resolucion[] = $minutos;
-                } else {
-                    $cierre[] = $minutos;
-                }
+            if ($cerradoHoy && $fila->closed_at !== null) {
+                $medir('closure', $fila->created_at, $fila->closed_at);
             }
         }
 
         return [
-            TicketMetrics::resumen($resolucion) + ['excluded' => $descartadas['resolution']],
-            TicketMetrics::resumen($cierre) + ['excluded' => $descartadas['closure']],
+            TicketMetrics::resumen($minutos['resolution']) + [
+                'excluded'     => $descartadas['resolution'],
+                'from_closure' => $porCierre,
+            ],
+            TicketMetrics::resumen($minutos['closure']) + ['excluded' => $descartadas['closure']],
         ];
+    }
+
+    /**
+     * En el modo SIMPLE el tablero habla como la cola: «Abierto», «En
+     * proceso», «En espera del cliente»… (`TicketWorkflow::ETIQUETAS_SIMPLES`).
+     * Varios códigos comparten nombre, así que se suman en una fila; el `code`
+     * es el del grupo más numeroso, para colorear. En el formal no cambia nada.
+     *
+     * @param  \Illuminate\Support\Collection<int, array{status: ?string, code: ?string, count: int}>  $filas
+     */
+    private function porEstadoSegunModo($filas, string $modo)
+    {
+        if (! TicketWorkflow::esSimple($modo)) {
+            return $filas;
+        }
+
+        return $filas
+            ->map(fn ($f) => ['status' => TicketWorkflow::etiquetaSimple($f['code']) ?? $f['status']] + $f)
+            ->groupBy('status')
+            ->map(fn ($grupo, $etiqueta) => [
+                'status' => $etiqueta,
+                'code'   => $grupo->sortByDesc('count')->first()['code'],
+                'count'  => $grupo->sum('count'),
+            ])
+            ->values();
+    }
+
+    /**
+     * Estado al radicar: el del evento de alta o, si no lo hay, el de origen
+     * del primer cambio. Sin ninguno de los dos (ticket anterior al historial)
+     * es null, y las horas en espera salen 0: no se inventan.
+     *
+     * @param  \Illuminate\Support\Collection<int, SupportTicketHistory>  $eventos
+     */
+    private function estadoInicial($eventos): ?string
+    {
+        $alta = $eventos->firstWhere('event_type', SupportTicketHistory::CREATED);
+        if ($alta && ! empty($alta->metadata['status'])) {
+            return $alta->metadata['status'];
+        }
+
+        return $eventos->firstWhere('event_type', SupportTicketHistory::STATUS)?->old_value;
     }
 
     /**

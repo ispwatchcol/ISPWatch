@@ -46,9 +46,11 @@
                 </label>
                 <label class="text-sm text-gray-600 dark:text-gray-300">
                     Estado
-                    <select v-model="filtros.status" :class="campo">
+                    <!-- Por GRUPO y no por código: es lo que se entiende en el flujo
+                         simple y en el formal (KAN-129). -->
+                    <select v-model="filtros.status_group" :class="campo">
                         <option value="">Todos</option>
-                        <option v-for="s in statuses" :key="s.code" :value="s.code">{{ s.label }}</option>
+                        <option v-for="g in GRUPOS_DE_ESTADO" :key="g.value" :value="g.value">{{ g.label }}</option>
                     </select>
                 </label>
                 <label class="text-sm text-gray-600 dark:text-gray-300">
@@ -111,6 +113,22 @@
                         Desde el radicado. El P90 dice cuánto tardó el ticket que deja atrás al 90 % de los demás:
                         es lo que el promedio esconde cuando hay casos muy largos.
                     </p>
+                    <!-- Nota de método (KAN-129, ARQUITECTURA § 15.9). -->
+                    <details class="mt-2 text-xs text-gray-500 dark:text-gray-400" data-testid="nota-metodo">
+                        <summary class="cursor-pointer select-none">Cómo se mide</summary>
+                        <ul class="mt-1 list-disc space-y-1 pl-5">
+                            <li>Horas de <strong>calendario</strong>: las esperas (pendiente del cliente, de material,
+                                de un tercero, de infraestructura, sin contacto) <strong>cuentan</strong>. La
+                                exportación trae las «Horas en espera» de cada ticket.</li>
+                            <li><strong>Solución</strong>: cuando el servicio quedó restablecido. Si el ticket se
+                                cerró sin pasar por «Servicio restablecido» (siempre en el flujo simple), cuenta el cierre.</li>
+                            <li><strong>Cierre</strong>: sólo tickets hoy cerrados. Un ticket reabierto y vuelto a
+                                cerrar se mide hasta el último cierre.</li>
+                            <li>Si un ticket se reabre, en el flujo formal la solución sigue siendo el
+                                <strong>primer</strong> restablecimiento; en el simple, como se mide con el cierre,
+                                es el <strong>último</strong> cierre.</li>
+                        </ul>
+                    </details>
                 </div>
                 <div class="overflow-x-auto">
                     <table class="w-full text-sm">
@@ -136,6 +154,10 @@
                         </tbody>
                     </table>
                 </div>
+                <p v-if="stats.resolution_time?.from_closure" class="px-6 py-3 text-xs text-gray-500 dark:text-gray-400">
+                    {{ stats.resolution_time.from_closure }} ticket(s) se cerraron sin pasar por «Servicio restablecido»:
+                    su solución se mide con el cierre.
+                </p>
                 <p v-if="descartados" class="px-6 py-3 text-xs text-amber-700 dark:text-amber-400">
                     {{ descartados }} ticket(s) con fecha de resolución o cierre anterior al radicado no se cuentan.
                 </p>
@@ -216,18 +238,27 @@ import { downloadBlob, filenameFromResponse } from '@/utils/download'
 
 const router = useRouter()
 const toast = useNotifications()
-const { statuses, priorities, categories, cargar: cargarCatalogos } = useTicketCatalogs()
+const { priorities, categories, cargar: cargarCatalogos } = useTicketCatalogs()
 
 // Zona de presentación (F1-20). La fija el servidor; ésta es sólo el respaldo
 // mientras llega la primera respuesta.
 const ZONA = 'America/Bogota'
+
+// Los grupos de `TicketWorkflow::ETIQUETAS_DE_GRUPO`; el servidor valida el código.
+const GRUPOS_DE_ESTADO = [
+    { value: 'nuevo', label: 'Nuevo' },
+    { value: 'en_curso', label: 'En curso' },
+    { value: 'en_espera', label: 'En espera' },
+    { value: 'para_cerrar', label: 'Para cerrar' },
+    { value: 'cerrado', label: 'Cerrado' },
+]
 
 const campo = 'mt-1 w-full rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-blue-500 dark:border-gray-700 dark:bg-gray-900 dark:text-white'
 const botonSecundario = 'rounded-lg border border-gray-300 bg-white px-4 py-2 text-sm text-gray-700 transition hover:bg-gray-50 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700'
 
 const filtrosVacios = () => ({
     created_from: '', created_to: '', router_id: '', sectorial_id: '',
-    status: '', priority: '', category: '',
+    status_group: '', priority: '', category: '',
 })
 const filtros = ref(filtrosVacios())
 
@@ -255,7 +286,7 @@ const errorFiltros = ref('')
 const opciones = computed(() => stats.value.filter_options || { routers: [], sectorials: [] })
 
 const filasDeTiempo = computed(() => [
-    { nombre: 'Hasta la resolución', datos: stats.value.resolution_time },
+    { nombre: 'Hasta la solución', datos: stats.value.resolution_time },
     { nombre: 'Hasta el cierre', datos: stats.value.closure_time },
 ])
 

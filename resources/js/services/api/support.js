@@ -54,7 +54,8 @@ export default {
         return apiClient.get('/support/archived', { params })
     },
     // PR #7 · Tablero y exportación comparten filtros (`TicketReportFilters`):
-    // status, priority, category, subject_id, staff_id, sectorial_id,
+    // status, status_group (KAN-129: nuevo, en_curso, en_espera, para_cerrar,
+    // cerrado), priority, category, subject_id, staff_id, sectorial_id,
     // router_id, created_from / created_to (día de Bogotá, YYYY-MM-DD), search.
     getStatistics(params = {}) {
         return apiClient.get('/support/statistics', { params })

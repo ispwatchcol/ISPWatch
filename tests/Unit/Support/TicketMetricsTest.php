@@ -87,4 +87,39 @@ class TicketMetricsTest extends TestCase
             'p90_hours' => null, 'p95_hours' => null,
         ], TicketMetrics::resumen([]));
     }
+
+    // ── KAN-129 · Minutos en espera ──────────────────────────────────────
+
+    #[Test]
+    public function suma_cada_tramo_en_espera_y_nada_mas(): void
+    {
+        // radicado 08:00 → pendiente_cliente 09:00 → en_intervencion 11:00
+        // → pendiente_material 12:00 → en_intervencion 12:30. Fin 14:00.
+        $minutos = TicketMetrics::minutosEnEspera('2026-10-01 08:00:00', 'radicado', [
+            ['2026-10-01 09:00:00', 'pendiente_cliente'],
+            ['2026-10-01 11:00:00', 'en_intervencion'],
+            ['2026-10-01 12:00:00', 'pendiente_material'],
+            ['2026-10-01 12:30:00', 'en_intervencion'],
+        ], '2026-10-01 14:00:00');
+
+        $this->assertSame(150, $minutos);
+    }
+
+    #[Test]
+    public function una_espera_abierta_cuenta_hasta_el_fin_y_lo_posterior_se_ignora(): void
+    {
+        $this->assertSame(180, TicketMetrics::minutosEnEspera('2026-10-01 08:00:00', 'radicado', [
+            ['2026-10-01 09:00:00', 'no_fue_posible_contactar'],
+            // Después del fin (p. ej. del cierre medido): no cuenta.
+            ['2026-10-01 20:00:00', 'en_intervencion'],
+        ], '2026-10-01 12:00:00'));
+    }
+
+    #[Test]
+    public function sin_estado_inicial_ni_cambios_no_se_inventa_espera(): void
+    {
+        $this->assertSame(0, TicketMetrics::minutosEnEspera('2026-10-01 08:00:00', null, [], '2026-10-02 08:00:00'));
+        // Nació en espera y nunca salió.
+        $this->assertSame(60, TicketMetrics::minutosEnEspera('2026-10-01 08:00:00', 'pendiente_tercero', [], '2026-10-01 09:00:00'));
+    }
 }

@@ -12105,3 +12105,51 @@ invertidas, permiso, contenido del archivo, filtros de infraestructura, corte po
 aislamiento entre ISP y archivados, fórmula neutralizada, tablero y archivo cuentan lo mismo).
 
 **Deuda anotada.** Los CSV de Finanzas no neutralizan fórmulas (MEJORAS P-135).
+
+## 144. KAN-129 · R2a: las métricas de tickets, remapeadas al flujo de `main` — 2026-11-30
+
+**Por qué.** `develop` nunca se integró a `main`. El § 143 trae el PR #7 (704cb65) con
+`cherry-pick -x`; este paso lo hace correcto sobre el modelo de tickets que `main` rehízo después
+(#345–#348, #352): modo simple/formal por ISP, 22 estados, reapertura que conserva `closed_at`.
+
+**Lo que estaba mal al llevarlo tal cual.**
+
+- En un ISP **simple** el «tiempo hasta resolución» salía vacío y «Resueltos este mes» en 0: el
+  simple cierra desde «En proceso» y nunca pasa por `servicio_restablecido`, que es lo único que
+  estampa `resolved_at`.
+- Un ticket **reabierto** y todavía vivo entraba en el tiempo de cierre con la fecha de su cierre
+  anterior, porque la reapertura no la borra (§ 19.5).
+- «Resueltos este mes» exigía estar hoy en un estado «resuelto»: lo ya restablecido **y cerrado**
+  no contaba.
+- `statistics` sin `tenant_id` devolvía los tickets de todos los ISP a cualquiera con el permiso.
+
+**Qué se hizo.** Ver ARQUITECTURA § 15.9 (tabla de definiciones). En corto: solución =
+`resolved_at` o, si no, el cierre vigente (`from_closure` dice cuántos); cierre = sólo tickets hoy
+cerrados; «Resueltos este mes» por el momento de solución; `by_status` con etiquetas simples en el
+modo simple; filtro `status_group`; `workflow_mode` en la respuesta. El CSV agrega «Solución
+medida por», «Horas en espera» (del historial) y «Reaperturas», y sigue por streaming sin tope.
+
+**Decisiones.**
+
+- **Las esperas cuentan** (calendario), igual que en `develop`. Descontarlas exige decidir cuáles
+  son imputables al cliente; queda en MEJORAS P-136 con la columna «Horas en espera» como insumo.
+- **Asimetría con la reapertura, aceptada y documentada**: en el formal la solución es el primer
+  restablecimiento; en el simple, el último cierre.
+- **Tenant**: el superadministrador de plataforma (`users.is_superadmin`, columna de producción
+  que ninguna migración crea) conserva el tablero sin ISP; cualquier otro usuario sin ISP recibe
+  403. La exportación exige ISP siempre: un CSV con clientes de todos los ISP no se genera.
+- **Cédula** se conserva en el CSV: `main` la muestra completa en la ficha del ticket
+  (`customer-context`, `ticket_view`) y no la enmascara en ningún sitio.
+
+**Trampa encontrada.** `TicketCatalogs::vigentes()` exige `valid_from <= now()`. Un test que fija
+`Carbon::setTestNow()` en una fecha anterior a la siembra del catálogo ve todos los estados como
+inválidos («The selected status is invalid»). Trampa 72 del MANUAL_DESARROLLADOR.
+
+**Pruebas.** `TicketReportsMainModelTest` (10, transiciones por los endpoints reales con el reloj
+fijado): espera que cuenta y su peso en el CSV, espera abierta y filtro por grupo, simple vs
+formal, aislamiento del CSV entre ISP, sin ISP / superadmin de plataforma, sin permiso, reabierto
+vivo y duplicado, reabierto y vuelto a cerrar en los dos modos. `TicketMetricsTest` +3 (minutos en
+espera). `TicketReportsTest` adaptado (el cierre exige ticket cerrado; columna «Horas hasta
+solución»). Recorrido de navegador `tests/Browser/metricas-tickets.mjs`.
+
+**Despliegue.** Sin migraciones. Sólo lectura.

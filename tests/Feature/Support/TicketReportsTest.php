@@ -18,7 +18,9 @@ use PHPUnit\Framework\Attributes\Test;
 use Tests\TestCase;
 
 /**
- * PR #7 · Tablero y exportación de tickets (F1-18, F1-19, F1-20).
+ * PR #7 · Tablero y exportación de tickets (F1-18, F1-19, F1-20). Portado en
+ * KAN-129 desde 704cb65; lo propio del flujo de `main` está en
+ * TicketReportsMainModelTest.
  *
  * Lo que se fija:
  *  - el tablero trae mediana, P90 y P95 de resolución y cierre;
@@ -85,7 +87,9 @@ class TicketReportsTest extends TestCase
     public function el_cierre_se_mide_aparte_de_la_resolucion(): void
     {
         $cliente = $this->cliente();
+        // KAN-129: el cierre sólo cuenta para tickets HOY cerrados.
         $this->ticket($cliente, '2026-10-01 12:00:00', [
+            'status'      => 'cerrado',
             'resolved_at' => '2026-10-01 14:00:00',
             'closed_at'   => '2026-10-02 12:00:00',
         ]);
@@ -216,7 +220,8 @@ class TicketReportsTest extends TestCase
         // 15:00 UTC = 10:00 en Bogotá (UTC−5).
         $this->assertSame('2026-10-01 10:00', $fila['Creado (America/Bogota)']);
         $this->assertSame('2026-10-01 12:30', $fila['Resuelto (America/Bogota)']);
-        $this->assertSame('2,50', $fila['Horas hasta resolución']);
+        $this->assertSame('2,50', $fila['Horas hasta solución']);
+        $this->assertSame('restablecimiento', $fila['Solución medida por']);
         $this->assertSame('Axel Cano', $fila['Cliente']);
         $this->assertSame('1020304050', $fila['Cédula']);
         $this->assertSame('Torre Norte', $fila['Router']);
@@ -315,8 +320,8 @@ class TicketReportsTest extends TestCase
     /** @param  array<int, string>  $permisos */
     private function usuarioCon(array $permisos): User
     {
-        // `staff`: las dos rutas viven en el grupo `staff_profile`, que autoriza
-        // por código de rol además del permiso.
+        // En `main` no existe el grupo `staff_profile` (P-45): decide el
+        // permiso. Se deja `staff` como código para parecerse a un rol real.
         $rol = Role::create([
             'name' => 'Rol ' . implode(',', $permisos), 'code' => 'staff',
             'permissions' => $permisos, 'tenant_id' => $this->tenant->id,

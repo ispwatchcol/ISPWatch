@@ -2333,6 +2333,37 @@ Decisiones:
 - **Los percentiles se calculan en PHP**, no en SQL: `percentile_cont` existe en PostgreSQL pero no
   en SQLite, donde corren las pruebas. Se cargan solo tres columnas por ticket.
 
+**Remapeo al flujo de `main` (KAN-129 · 2026-11-30).** El PR #7 se escribió sobre `develop`; en
+`main` los tickets tienen modo simple/formal, reapertura que conserva `closed_at` y esperas como
+estados. Lo que mide cada tiempo, sobre ESE modelo:
+
+| Tiempo | Desde → hasta | Qué tickets |
+|---|---|---|
+| **Solución** (`resolution_time`) | radicado → `resolved_at`; si no hay, → `closed_at` | Con `resolved_at`, o hoy en `cerrado`/`closed`. `from_closure` cuenta los medidos con el cierre |
+| **Cierre** (`closure_time`) | radicado → `closed_at` | Sólo los HOY en `cerrado`/`closed` (no `duplicado`) |
+| `resolved_this_month` | momento de solución en el mes de Bogotá | Esté hoy donde esté el ticket |
+
+- **Calendario: las esperas cuentan.** `pendiente_*` y `no_fue_posible_contactar` no se descuentan.
+  El tiempo neto exige decidir qué esperas son imputables al cliente, y eso no lo ha dicho nadie
+  (MEJORAS P-136). La exportación trae «Horas en espera», reconstruidas del historial
+  (`TicketMetrics::minutosEnEspera`, eventos `status_changed`), para ver cuánto pesaron.
+- **Por qué cae al cierre.** El modo simple cierra desde «En proceso» sin pasar por
+  `servicio_restablecido`, así que nunca estampa `resolved_at`; en el formal pasa lo mismo al cerrar
+  desde `solucion_temporal`. Sin la caída, un ISP simple tendría el tablero de tiempos vacío.
+- **Por qué el cierre exige estar cerrado hoy.** La reapertura no borra `closed_at` (§ 19.5): un
+  reabierto vivo conserva la fecha del cierre anterior, que ya no es su cierre.
+- **Asimetría aceptada con la reapertura.** `resolved_at` se estampa una sola vez y `closed_at` se
+  reescribe en cada cierre. Un ticket **formal** reabierto y vuelto a cerrar mide la solución hasta
+  el **primer** restablecimiento y el cierre hasta el **último**; uno **simple**, que mide la
+  solución con el cierre, la mide hasta el **último** cierre. Lo fija `TicketReportsMainModelTest`
+  y lo explica la nota «Cómo se mide» de la pantalla.
+- **`by_status` en el modo simple** usa las etiquetas cortas (`ETIQUETAS_SIMPLES`) y suma las filas
+  que comparten nombre. El filtro de estado de la pantalla es por **grupo** (`status_group`).
+- **Tenant.** Sin `tenant_id`, `statistics` sólo responde al superadministrador de plataforma
+  (`users.is_superadmin`), como antes; cualquier otro, 403. `export` exige siempre un ISP.
+- **Sólo lectura.** El controlador no mueve estados ni escribe historial. `TicketWorkflow::esPausa()`
+  y `SupportTicket::historyEvents()` son lecturas añadidas para esto.
+
 ---
 
 ## 16. Observabilidad y dominios de fallo
