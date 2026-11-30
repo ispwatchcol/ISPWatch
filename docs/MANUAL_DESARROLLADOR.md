@@ -535,9 +535,9 @@ idioma**. El porqué de cada decisión, las causas raíz y la deuda aceptada van
 
 | Comando | Descripción |
 |---|---|
-| `billing:generate-monthly {period?}` | Genera facturas. Sin argumento deriva el periodo por router; `YYYY-MM` fuerza uno y **salta el gate de hora** |
+| `billing:generate-monthly {period?}` | Genera facturas. Sin argumento deriva el periodo por router; `YYYY-MM` fuerza uno y **salta el gate de hora**. Sale con **1** si algún cliente o router falló, aunque los demás se hayan facturado; el detalle va al log (`[BILLING-RUN]`) y a `billing_action_logs` |
 | `billing:first-invoice {customer...}` | Emite a mano la **primera factura** (prorrateo del mes en curso) de clientes ya creados. Misma vía que el alta e **idempotente**: si el mes ya tiene mensualidad no hace nada |
-| `billing:retry-failed` | Reintenta filas `failed` con `next_retry_at` vencido |
+| `billing:retry-failed` | Reintenta filas `failed` de **mensualidades** (`generate_monthly_invoice`) con `next_retry_at` vencido. Un reintento que revienta suma un intento y no frena al resto del lote |
 | `billing:verify-monthly` | Auditoría de no-show. **No escribe nada** |
 | `billing:verify-orphan-payments {--tenant=} {--min=} {--limit=} {--no-mail}` | Auditoría de caja: dinero recibido que no respalda factura ni saldo a favor. **No escribe nada** |
 | `billing:audit-books {--tenant=} {--detail=C1,C6} {--limit=} {--json} {--mail} {--warnings-ok}` | **Cierre de libros**: las catorce invariantes contables. **No escribe nada**. Sale con 1 si hay críticos |
@@ -1641,6 +1641,22 @@ El backend aislado necesita un tenant, `admin_demo` con rol `*` («Laura Caja» 
 también pasa por ese modal. Se corre como el de abajo (`WAIT_MS=30000` con `php -S`). Cada
 corrida usa referencias nuevas, así que se puede repetir sobre la misma base.
 
+**Recorrido de navegador del rescate de facturación (§ 142).** `tests/Browser/rescate-facturacion.mjs`
+recorre la cartera de una orden con un abono previo en Facturación: subir «Valor recibido» por
+encima de lo que falta da el rechazo de P-103 bajo el campo, y volver al faltante guarda. A
+diferencia de los demás, es **autocontenido**:
+- crea un SQLite desechable en el temporal y lo migra;
+- siembra con `tests/Browser/rescate-facturacion.seed.php`, que se niega a correr fuera de
+  ese SQLite;
+- genera en cada corrida un administrador de prueba con contraseña aleatoria;
+- levanta `php -S` en 127.0.0.1.
+
+No pide credenciales ni toca `.env`. Solo necesita el frontend compilado sin las URL de
+producción (`ASSET_URL= VITE_API_URL= npx vite build`) y se corre con
+`node tests/Browser/rescate-facturacion.mjs`. Deja las capturas en
+`storage/app/e2e/rescate-facturacion/`. En Windows, el `php` de Herd es un `.bat`: el script
+resuelve el `php.exe` real con `PHP_BINARY`, o con `PHP_BIN` si se lo das.
+
 **Recorrido de navegador del material por cantidad.** `tests/Browser/material-por-cantidad.mjs`
 recorre por pantalla *Ingresar al inventario* (crea «Fibra drop» ahí mismo, entran 100 m, y un
 modelo con dos ONU de una vez), la redirección de `/inventory/create`, la entrega con origen y
@@ -2346,6 +2362,7 @@ y los **invoca sin argumentos**; un ayudante con parámetros revienta el modelo 
 | 68 | **Los datos de acceso al router dependen del modo en que QUEDA, no del que traía** | En `StoreRouterRequest`/`UpdateRouterRequest`, `ip`, `user_rb`, `password_rb` y `firmware_version` son opcionales (y vaciables) sólo si el router queda en RADIUS (KAN-102). En la edición, si el request no menciona ningún flag de modo, manda el `radius` guardado; si lo saca de RADIUS, se exigen los que estén vacíos en la base (`UpdateRouterRequest::equipmentRule()`). Si agregas un modo sin equipo detrás, pásalo por esa misma regla, o volverá a obligar a inventar datos de relleno |
 | 69 | **Un campo de la hoja que repite un dato del inventario** | Marca, modelo, MAC y serial del módem, cable y «otros insumos» se digitaban en la hoja además de registrarse en `installation_equipment`, y podían contradecirse. Se retiraron (§ 114): están en `CustomerInstallationController::LEGACY_SHEET_FIELDS`, el servidor los ignora si llegan y conserva lo guardado. **No vuelvas a añadir a la hoja un campo que describa un equipo o un material**: si hace falta un dato del equipo, léelo de la línea del inventario (como `CustomerInstallation::installedDeviceMac()`). La MAC va aparte de `InstallationEquipment::label()` porque ese texto es también la descripción del cobro |
 | 64 | **En `partner_events`, el cursor es `seq`, nunca `id`** | El `id` se toma al insertar, dentro de la transacción del cambio, y las transacciones confirman en cualquier orden: un cursor o una revisión calculados sobre `id` pueden saltarse para siempre un evento que confirmó tarde. Todo lo que se publica hacia afuera (`event_id`, `revision`, `next_since`) es `seq`, que asigna `PartnerEventSequencer` después del commit y en serie. Un evento con `seq` nulo **todavía no existe** para el feed. Si escribes un lector nuevo, filtra con `->published()` y ordena por `seq`, y llama antes a `publishPendingEvents()`. Ver `ARQUITECTURA.md` § 14.8 |
+| 70 | **En la corrida mensual, cada cliente y cada router va dentro de su propio `try`** | `generateMonthlyInvoices()` recorre los routers de **todos** los tenants en un solo proceso. Hasta § 140 sólo la creación de la factura estaba protegida: una excepción en la ruta de adicionales, en la primera factura, en el tope o en la configuración del router salía del método, cortaba la corrida para todos los routers que venían después y el comando la imprimía en una consola que el scheduler descarta — sin log ni fila de reintento. Si agregas un paso a la corrida, va **dentro** del `try` del cliente (o del router) y un fallo se registra con `recordRunFailure()` + `markActionLogFailedSafely()`. No conviertas un fallo en `continue` silencioso: el comando sale con 1 gracias a `lastRunFailures()`. Los errores fatales de PHP (memoria, proceso matado) no se pueden atrapar: para eso están las líneas «Router N — start / done» del log |
 | 40 | **El orden del método de control vive en TRES sitios y tienen que coincidir** | `CustomerProvisioningService::resolveControlMode()` decide el modo **al leer**; el trait `NormalizesRouterControlMode` decide cuál sobrevive **al escribir**; y `CONTROL_MODES` en `RouterAdd.vue`/`RouterEdit.vue` decide cuál queda encendido **en el formulario**. Si los órdenes divergen, la base guarda un modo y el aprovisionamiento ejecuta otro — sin ningún error, sólo un router que "no carga los clientes". Al agregar un modo hay que tocar los cuatro archivos |
 | 41 | **En los endpoints RADIUS `BelongsToTenant` NO rellena `tenant_id`** | El trait lo deriva de `auth()->user()`, y las rutas RADIUS son máquina-a-máquina: no hay usuario autenticado, así que ni el hook de `creating` asigna ni el scope global filtra. Toda escritura del pipeline de accounting/authorize debe fijar `tenant_id` **explícitamente desde el router registrado** — nunca desde un campo del request, que es exactamente el vector de fuga cross-tenant. Si se olvida, la fila nace con `tenant_id` null y desaparece del panel |
 | 42 | **`apt install freeradius` NO instala `rlm_rest`** | Va en el paquete aparte `freeradius-rest`, y además hay que enlazarlo a `mods-enabled/`. El servidor arranca bien y sólo falla al cargar el sitio, con un mensaje sobre un módulo desconocido que **no menciona la palabra "paquete"**. Diagnostica siempre con `freeradius -X`. Ojo: el directorio de config se llama `3.0` aunque corras 3.2.x — no es señal de versión vieja. Ver `RADIUS_FREERADIUS.md` |

@@ -11872,3 +11872,192 @@ veces. La parte B, acotar el tiempo del SSH, es otra sesión y sigue pendiente.
 
 La parte B de P-54: con un router lento el 504 sigue ocurriendo. Ahora es inofensivo para el
 dinero, pero el cajero sigue sin ver el desenlace de la reconexión en ese momento.
+---
+
+## 140. La corrida mensual se cortaba entera por el error de un solo cliente — 2026-10-02
+
+> **Portado a `main` el 2026-11-30 (KAN-129, rescate R1 de `develop`)** desde `c7b8f6a` (PR #302),
+> donde era el § 89. Ese número en `main` es el del candado de 24 h (#301); la deuda que abre
+> esta entrada se renumeró de P-129…P-132 a P-129…P-132 por el mismo choque.
+
+**Contexto.** Auditoría de sólo lectura en producción, tenant 19, octubre de 2026. Los routers
+57 y 58 debían correr el 2026-10-01 a las 09:00 UTC y no tienen ninguna mensualidad de octubre;
+el router 59, del mismo tenant, sí emitió 83, repartidas entre las 09:00 y las 22:50 UTC.
+`billing_action_logs` no tiene filas de octubre y la configuración de facturación no cambió desde
+septiembre. El scheduler corre. **La causa exacta no está declarada**: faltan los logs de
+producción de esa ventana.
+
+### Lo que se encontró en el código
+
+Sólo `createMonthlyInvoiceFor()` estaba dentro del `try/catch` de cada cliente. Todo lo de antes
+—la factura de sólo adicionales (`issueAdditionalOnlyInvoice`), la primera factura
+(`resolveFirstInvoiceCharge`), el tope, las consultas del cliente— y todo lo del router
+—día, hora, vencimiento, tope— quedaba **fuera**. Una excepción ahí:
+
+1. salía de `generateMonthlyInvoices()` y cortaba la corrida para **todos** los routers que
+   venían después, de cualquier tenant;
+2. no escribía nada en `billing_action_logs`;
+3. el comando la atrapaba (`catch (\Exception)`) y sólo la imprimía en la consola, que el
+   scheduler descarta: **ni siquiera quedaba en `laravel.log`**. Un `\Error` (TypeError…) sí
+   llegaba al log por el manejador de Laravel.
+
+Además los routers se recorrían **sin `ORDER BY`**: en PostgreSQL el orden es el físico y cambia
+con cada UPDATE, así que el punto donde moría la corrida podía moverse de una hora a otra.
+
+### Corrección (rama `fix/billing-corrida-resiliente`, sobre § 88; sin desplegar)
+
+- Cada cliente va dentro de su propio `try (\Throwable)`: el fallo queda en el log con la traza
+  y en `billing_action_logs` como `failed`, y la corrida sigue con el siguiente.
+- La ruta de sólo adicionales registra con su propia acción,
+  `generate_additional_only_invoice`. `billing:retry-failed` sólo reintenta mensualidades; antes
+  habría agotado esas filas con «No active billable service plan» y se perdía el motivo real.
+  Las reintenta la corrida horaria, que marca `success` cuando emite.
+- Cada router va dentro de su propio `try`: un router roto no frena a los siguientes. No deja
+  fila (P-130); lo reintenta la corrida siguiente.
+- Routers en orden fijo por id. Se quitó la carga anticipada de `customers` de **todos** los
+  routers, que nadie usaba.
+- Log por router: `Router N — start: X billable customer(s)` y `Router N — done: … peak memory
+  M MB`. Un fatal (memoria, proceso matado) no es atrapable (P-129); estas líneas dicen dónde
+  murió.
+- `billing:generate-monthly` registra en el log cualquier `\Throwable` y sale con 1 si hubo
+  fallos (`lastRunFailures()`), en vez de un «Successfully» engañoso. `POST
+  /billing/run-monthly` devuelve el **número** de errores; el detalle no, porque la corrida
+  recorre todos los tenants.
+- `billing:retry-failed`: un reintento que revienta fuera del `try` de
+  `retryFailedInvoice()` suma un intento con su backoff y no frena el lote.
+- Defecto de paso: `markActionLogFailed()` / `markActionLogSuccess()` buscaban la fila con
+  `where('period_start', 'Y-m-d')` sobre una columna con cast `date`. En SQLite no la
+  encontraban: un segundo fallo chocaba con la única y un éxito posterior no la cerraba. Ahora
+  `whereDate`, como `isRegenerationSuppressed()`. En PostgreSQL el comportamiento no cambia.
+
+**Pruebas:** `MonthlyRunResilienceTest` (7). Ejecutadas contra el código anterior, las siete
+fallan con la excepción escapando de la corrida.
+
+### Deuda aceptada
+
+P-129 (fatales), P-130 (fallo de router sin fila), P-131 (fila de adicionales que no se cierra),
+P-132 (avisos sincrónicos dentro de la corrida).
+
+---
+
+## 141. La cartera solo cubre lo que la factura todavía debe (P-103) — 2026-10-16
+
+> **Portado a `main` el 2026-11-30 (KAN-129, rescate R1 de `develop`)** desde `223615b` (PR #332),
+> donde era el § 118. Los § 113 y § 116 que cita son los mismos en las dos ramas.
+
+**El caso.** Tras KAN-124 (§ 116), la cartera ya no tocaba los abonos de Facturación, pero
+seguía asignando `min(recibido, total)` sin restar lo que ya saldaba la factura por otro lado.
+Factura de $100.000 saldada en Facturación + «Valor recibido» $20.000 en la cartera: quedaban
+$120.000 asignados sobre un total de $100.000. El saldo se recortaba a 0, el exceso no llegaba
+a saldo a favor y la auditoría de libros podía denunciarlo.
+
+**Decisión (dev, 2026-10-16; el usuario la delegó).** Había dos caminos: asignar solo el
+faltante y acreditar el resto, o rechazar. Se combinan según **de dónde viene el resto**:
+
+- **Sin abonos de Facturación**, lo que pasa del total es un cobro de más del instalador. Es
+  dinero real y se vuelve saldo a favor, como desde § 113. No cambia.
+- **Con abonos de Facturación**, el exceso casi siempre es **el mismo dinero anotado dos veces**:
+  en caja y en la cartera. Acreditarlo le daría al cliente un saldo que nunca entró, y en
+  silencio. Se rechaza con 422 en `payment_received`, con el máximo permitido en el mensaje. Si
+  el cliente pagó de más de verdad, el excedente se registra en Facturación, donde ya está la
+  factura saldada.
+
+Rechazar es reversible y ruidoso: quien guarda corrige el valor. Acreditar de más es silencioso
+y se descubre en una conciliación de caja, meses después.
+
+**Qué se hizo.**
+
+- `disponibleParaCartera()`: total − asignaciones de **otros** pagos − saldo a favor aplicado
+  − faltantes de abonos parciales ya arrastrados. Es el mismo cálculo que el recálculo de
+  `balance_due`, pero sin el pago de la cartera. La asignación del pago de la cartera es
+  `min(recibido, disponible)`.
+- `exigirQueNoDupliqueFacturacion()`: si hay abonos ajenos y lo recibido pasa de lo
+  disponible, lanza `ValidationException`. El controlador envuelve orden + factura en una
+  transacción, así que **la orden tampoco se guarda**. La pantalla ya muestra el error de
+  `payment_received` debajo del campo y no hubo que tocar el frontend.
+- Un abono **parcial** en Facturación cierra la factura y manda el faltante a la mensualidad
+  (`carryOverShortfall`). Desde entonces la cartera no puede subir lo recibido, pero sí volver
+  a guardar el mismo valor.
+
+**Pruebas** (`InstallationPaymentOwnershipTest`, ahora 8 casos): factura saldada + valor
+recibido → 422 sin efectos y con la auditoría limpia; abono parcial → no se puede subir, sí
+repetir; sin abonos, el cobro de más sigue siendo saldo a favor; por la API → 422 y la orden no
+queda guardada. Contra el código de § 116, los dos casos nuevos del servicio fallan.
+
+**Efecto en datos viejos.** Una factura de instalación que hoy ya está sobreasignada (por el
+defecto anterior) da 422 al volver a guardar su cartera con un valor recibido mayor que el
+disponible. Es intencional: obliga a corregir el valor en vez de perpetuar el descuadre.
+
+---
+
+## 142. Rescate R1 de `develop`: la corrida resiliente y la cartera de P-103 llegan a `main` (KAN-129) — 2026-11-30
+
+**Contexto.** Entre octubre y noviembre se trabajó en `develop`, que nunca se integró a `main` y
+se borró de GitHub (respaldo: `backup/develop-cno`, 01d8ad3; base común con `main`: b258478,
+#337). Esta entrega (R1) porta **solo** dos arreglos de facturación; R2 (tickets/CNO) y R3
+(flujo `develop`, Boost, skills) van aparte.
+
+| Commit en `develop` | Qué hace | En `main` |
+|---|---|---|
+| `c7b8f6a` (PR #302) | La corrida mensual sigue aunque falle un cliente o un router | § 140 |
+| `223615b` (PR #332) | La cartera solo cubre lo que la factura todavía debe (P-103) | § 141 |
+
+**Estrategia.** `git cherry-pick -x` de los dos, en orden: el código entró **sin conflictos** y
+conserva autoría, fecha y el hash original. Solo chocaron la bitácora y MEJORAS.
+
+**Qué ya estaba en `main`.**
+
+- **#300 no se solapa: es el padre de `c7b8f6a`.** `c7b8f6a^` es el merge de #300 (f97c577):
+  `MonthlyInvoiceAlreadyExists`, `withMonthlyInvoiceLock()` y la puerta única de la
+  mensualidad ya estaban, y la corrida resiliente se apoya en ellos.
+- **#301 es hermano** (salió del mismo #300 el mismo 2-oct). En código toca otras líneas
+  (candados del planificador, hora de `auditMonthlyBilling`). Lo que sí chocó fue la
+  **numeración**: los dos usaban el § 89 y P-87…P-90.
+- **KAN-128** (§ 139) cambia `registerPayment*`; la corrida y `markActionLog*` están en otras
+  zonas de `BillingService`. El diff de `registerPayment*` contra `main` es vacío.
+- Ninguno de los dos commits trae migración: `billing_action_logs.action` es `varchar(64)` sin
+  CHECK, y `generate_additional_only_invoice` entra tal cual.
+
+**Renumeración** (siguiente libre de cada serie en `main`, sin huecos):
+
+| En `develop` | En `main` |
+|---|---|
+| Bitácora § 89 (corrida resiliente) | § 140 |
+| Bitácora § 118 (P-103) | § 141 |
+| MEJORAS P-87, P-88, P-89, P-90 de `c7b8f6a` | P-129, P-130, P-131, P-132 |
+| Trampa #67 de MANUAL_DESARROLLADOR | #70 |
+
+Del lado de `develop` se descartaron las entradas ajenas a estos commits que venían en el
+contexto del conflicto: el § 117 (flujo `develop`), su P-104 y su P-105…P-108 (los mismos
+cuatro de `c7b8f6a` renumerados allá).
+
+**Código de salida y planificador.** Desde § 140, `billing:generate-monthly` sale con 1 si
+falló un cliente o un router. Se revisó qué cuelga de ese comando en `main`: solo
+`hourly()->withoutOverlapping(55)`. No hay `onFailure`, `emailOutputOnFailure` ni
+`pingOnFailure`. Con salida 1, el planificador de Laravel:
+
+1. reporta `Scheduled command [...] failed with exit code [1]` al manejador de excepciones,
+   o sea, al log;
+2. emite `ScheduledTaskFailed`, que nadie escucha;
+3. suelta el candado igual que con salida 0.
+
+El latido (`system:heartbeat`, Healthchecks, `/health`) es otro comando y no lee esa salida. Una
+corrida parcial **no** se confunde con un planificador caído. Lo que sí hace: un cliente que
+falla siempre produce esa línea de error en cada hora (P-134).
+
+**Pruebas.**
+
+- `MonthlyRunResilienceTest` (7) e `InstallationPaymentOwnershipTest` (8) pasan sobre `main`.
+- `BillingRescueCoexistenceTest` (2, nuevo):
+  - una corrida con un cliente que lanza → los demás, de dos routers, se facturan, queda la
+    fila `failed` y el comando sale con 1; la hora siguiente lo recupera sin duplicar;
+  - un abono de Facturación **reenviado** por la vía de KAN-128 (`replayed`, sin segunda
+    asignación) → la cartera solo cubre su faltante y el exceso da 422 por la API, con la
+    orden intacta y la auditoría de libros limpia.
+
+  Contra el código de `main`, los dos fallan.
+- Recorrido de navegador `tests/Browser/rescate-facturacion.mjs`. Es autocontenido: SQLite
+  desechable, siembra propia y un administrador de prueba con contraseña aleatoria por
+  corrida.
+
+**Despliegue.** Sin migraciones. No desplegar en las horas previas a una corrida mensual.
