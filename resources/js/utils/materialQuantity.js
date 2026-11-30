@@ -48,24 +48,9 @@ export const quantityError = (m, qty) => {
   return ''
 }
 
-/**
- * Clave de un intento de registro. Se genera al pulsar «Agregar» y se
- * reenvía igual si el intento se repite sin respuesta (doble clic, red caída):
- * el servidor devuelve la línea ya creada en vez de descontar otra vez.
- */
-export const newRequestKey = () => {
-  if (globalThis.crypto?.randomUUID) return globalThis.crypto.randomUUID()
-  // Fuera de un contexto seguro (http en la LAN) randomUUID no existe.
-  const rnd = () => Math.random().toString(16).slice(2, 10)
-  return `${Date.now().toString(16)}-${rnd()}-${rnd()}-${rnd()}`
-}
-
-/**
- * ¿Hay que conservar la clave para reintentar? Sólo cuando no se sabe si el
- * servidor la procesó: sin respuesta o con error 5xx. Un 4xx es un rechazo
- * definitivo y el siguiente intento es otro registro.
- */
-export const keepKeyAfterError = (e) => !e?.response || e.response.status >= 500
+// Las claves de idempotencia viven en `requestKey.js`, que también usa el
+// recaudo (KAN-128). Se reexportan aquí para no tocar a quien ya las importa.
+export { newRequestKey, keepKeyAfterError } from './requestKey'
 
 const LENGTH_UNITS = new Set(['m', 'm.', 'mt', 'mts', 'mts.', 'metro', 'metros', 'mtr', 'mtrs'])
 
