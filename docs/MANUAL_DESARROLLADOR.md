@@ -1657,6 +1657,24 @@ producción (`ASSET_URL= VITE_API_URL= npx vite build`) y se corre con
 `storage/app/e2e/rescate-facturacion/`. En Windows, el `php` de Herd es un `.bat`: el script
 resuelve el `php.exe` real con `PHP_BINARY`, o con `PHP_BIN` si se lo das.
 
+**Recorrido de navegador de los filtros por columna (§ 147).** `tests/Browser/inventario-filtros-columna.mjs`
+recorre las cajas por columna de *Equipos y existencias*: un serial en minúsculas, un pedazo de
+serial que trae el par `VSOL…`/`VISOL…` y su combinación con *Dónde está*, la MAC con y sin
+dos puntos, *Dispositivo* + *Proveedor*, el ID exacto, la precisión frente a la barra general
+(«carlos») y «Limpiar filtros». También comprueba que a 390 px las cajas vayan plegadas y que la
+página no se desborde a lo ancho. Sigue el mismo patrón autocontenido, con
+`inventario-filtros-columna.seed.php` (17 equipos). **No modifica nada.** Capturas en
+`storage/app/e2e/inventario-filtros-columna/`.
+
+Los filtros viven en `Inventory.vue`. Cada fila trae un índice por columna (`row._cols`, armado
+con `searchIndex()` al cargar), y `activeColumnFilters` es una lista de funciones, una por caja
+con texto. Para agregar una columna filtrable:
+1. Agrega su clave a `blankColumnFilters`, `COLUMN_TEXT_KEYS` y `columnFilterFields`.
+2. Agrega su índice en `row._cols`.
+
+La fila de cajas del `<thead>` y el panel del celular salen de `columnFilterFields`, así que no
+hay que tocar el template.
+
 **Recorrido de navegador del tablero de tickets (§ 144, KAN-129).** `tests/Browser/metricas-tickets.mjs`
 siembra cinco tickets restablecidos en 1, 2, 4, 8 y 20 h y compara el tablero con las cifras
 calculadas a mano (mediana 4 · P90 15,2 · P95 17,6); filtra por «Torre Sur» (2 y 8 h → mediana

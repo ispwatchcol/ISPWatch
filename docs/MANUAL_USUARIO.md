@@ -2748,6 +2748,34 @@ La búsqueda no distingue tildes ni mayúsculas ni guiones («rgew300» encuentr
 admite varias palabras («ew300 chaguani»). El paginador cuenta **sólo lo encontrado**
 («Mostrando 1 - 10 de 25 equipos (filtrados de 244)») y al buscar vuelve a la primera página.
 
+**Filtrar por columna (desde la versión 1.7.0).** Debajo de cada título de la tabla hay una cajita
+que busca **solo en esa columna**:
+
+| Caja | Busca en | Ejemplo |
+|---|---|---|
+| **ID** | El número del equipo, **exacto** | `287` trae solo el #287 |
+| **Dispositivo** | Marca y modelo | `onu` |
+| **Serial / MAC** | El serial y la MAC | `vsol0023ab18`, un pedazo como `00239DF8`, o la MAC con o sin `:` |
+| **Proveedor** | El proveedor | `syscom` |
+| **Dónde está** | El estado, la bodega, el técnico o el cliente | `bodega`, `chaguani`, `carlos` |
+
+- **Las cajas se combinan** entre sí y con la búsqueda de arriba. Por ejemplo, `00239DF8` en
+  *Serial / MAC* más `bodega` en *Dónde está* deja solo ese serial si está en bodega.
+- **Son más precisas que la búsqueda general.** «carlos» arriba trae los equipos de Carlos, pero
+  en *Serial / MAC* no trae nada, porque ningún serial lo contiene.
+- **Valen las mismas reglas que arriba**: sin tildes, sin mayúsculas, sin guiones, y varias
+  palabras tienen que aparecer todas.
+- **Las tarjetas y el paginador cuentan lo filtrado.**
+- **Para quitarlas**, pulsa **Limpiar columnas**, que quita solo estas, o **Limpiar filtros**, que
+  quita todo.
+- **En el celular**, las cajas están en el recuadro de filtros, bajo **Filtrar por columna**.
+  Cuando hay alguna activa, el recuadro queda abierto y dice cuántas.
+
+> **¿El mismo serial aparece dos veces?** Si `00239DF8` en *Serial / MAC* trae dos equipos (por
+> ejemplo `VSOL00239DF8` en bodega y `VISOL00239DF8` asignado a un técnico), lo más probable es
+> que sea la misma caja cargada dos veces con un error al digitar. Revisa la etiqueta física
+> antes de dar de baja o borrar cualquiera de los dos.
+
 > Antes de noviembre de 2026 las tarjetas contaban el catálogo (*En stock* eran **modelos**, no
 > equipos) y el paginador contaba todo el inventario aunque hubiera una búsqueda: ofrecía páginas
 > que no existían y, al entrar a una, la lista quedaba en blanco.

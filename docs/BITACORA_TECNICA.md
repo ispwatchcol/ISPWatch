@@ -12292,3 +12292,46 @@ una desactivada, edición que corrige el mal formado, la propia cuenta con otras
 sin usuario o con usuario vacío que lo conserva, y usuario de otra cuenta activa al editar.
 
 **Despliegue.** Sin migraciones. Va apilado sobre el PR del § 145 (1.6.0): mergear ese primero.
+
+## 147. Filtros por columna en *Equipos y existencias* — 2026-12-02
+
+**El pedido.** Revisando el caso del § 145 desde la cuenta del ISP, el dueño quiso buscar un
+serial con precisión y pidió «una minibarra en cada cosa». La barra general ya buscaba por serial,
+pero en **todos** los campos a la vez: «carlos» traía lo que Carlos tiene, y un pedazo de serial
+podía coincidir con un modelo o un cliente. La recomendación fue no agregarla, por ocupar espacio
+en el celular y duplicar la barra; el usuario decidió hacerla igual.
+
+**Qué se hizo** (`Inventory.vue`, sin cambios en el backend):
+
+- Una **fila de cajas en el `<thead>`**, una por columna: ID, Dispositivo, Serial / MAC,
+  Proveedor y Dónde está. Precio no tiene caja. En Acciones va «Limpiar columnas».
+- **Un índice por columna** (`row._cols`), armado una sola vez al cargar con `searchIndex()`. Cada
+  índice tiene lo mismo que la columna muestra: Serial / MAC busca en los dos campos, y Dónde
+  está en el estado, el custodio y la bodega. Valen las mismas reglas que la barra general (sin
+  tildes, mayúsculas ni separadores; varias palabras = todas).
+- **El ID es exacto.** Quien escribe un ID lo está leyendo de algún lado. Con «contiene», «28»
+  traería el #28, el #128, el #280…
+- **Se combinan** entre sí y con la barra, el proveedor y la sucursal. Entran en
+  `matchingDevices`, que es la base de las tarjetas de conteo, así que «Coinciden», *En bodega*
+  y el resto cuentan lo filtrado. Cambiar una caja vuelve a la página 1. «Limpiar filtros» también
+  las borra.
+- **En el celular** no hay `<thead>`: las mismas cajas, generadas desde `columnFilterFields`, van
+  plegadas en «Filtrar por columna». El panel se abre solo si hay alguna activa y dice cuántas.
+
+**Lo que NO se hizo, a propósito.**
+- **Las cajas no quedan en la URL.** La barra general tampoco queda. Si hace falta compartir
+  un filtro, que sea para las dos a la vez.
+- **No se tocaron otras listas** (clientes, facturas, tickets). Si la pantalla de inventario
+  convence, el patrón (`columnFilterFields` + `_cols`) se puede llevar a otras.
+
+**Hallazgo de datos en el camino.** En el tenant 19 el mismo número de serie está cargado dos
+veces: `VSOL00239DF8` (router, en bodega) y `VISOL00239DF8` (ONU, asignado a un técnico), muy
+probablemente la misma caja con un error al digitar. La unicidad del serial no lo atrapa, porque
+son textos distintos. Se pidió al ISP revisar la etiqueta. No se tocó nada en producción.
+
+**Pruebas.** `tests/Browser/inventario-filtros-columna.mjs` (9 pasos, autocontenido, con
+siembra de 17 equipos que reproduce el par `VSOL`/`VISOL`): serial en minúsculas, pedazo de
+serial + Dónde está, «Limpiar columnas», MAC con y sin `:`, Dispositivo + Proveedor, ID exacto,
+precisión frente a la barra general y «Limpiar filtros», y 390 px plegado sin desborde.
+
+**Despliegue.** Solo frontend; sin migraciones.
