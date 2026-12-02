@@ -17,6 +17,25 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.6.1] — 2026-12-02
+
+Entrar al sistema ya no depende de las mayúsculas, y el alta de personal deja de
+crear usuarios con el dominio repetido. Detalle en la bitácora técnica, sección 146.
+
+### Corregido
+
+- **Iniciar sesión no distingue mayúsculas en el usuario.** `Juan.Perez@Mi-ISP`
+  entra igual que `juan.perez@mi-isp`. La contraseña sí las sigue distinguiendo.
+- **Si dos cuentas tienen el mismo usuario** (por ejemplo, dos clientes «Juan
+  Pérez»), entra la que tenga esa contraseña. Antes entraba siempre la misma y la
+  otra nunca podía.
+- **Personal → Nuevo** guarda el usuario en minúsculas, corta lo que se escriba
+  después de la @ (antes quedaba `usuario@empresa@empresa`) y rechaza un usuario
+  que ya tenga otro empleado activo.
+- **Personal → Editar** por fin guarda el cambio de **Nombre de usuario**. Antes el
+  campo se podía editar pero no se guardaba. Si el usuario actual está mal escrito,
+  la pantalla lo avisa y lo corrige al guardar.
+
 ## [1.6.0] — 2026-12-02
 
 Tiempos de soporte con mediana y percentiles, pagos que no entran dos veces, una
