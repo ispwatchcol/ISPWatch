@@ -138,6 +138,49 @@
             </div>
           </div>
         </div>
+
+        <!-- En celular no hay encabezados de tabla: los mismos filtros por
+             columna van aquí, plegados para no ocupar la pantalla. -->
+        <div class="lg:hidden mt-4 border-t border-gray-200 dark:border-gray-700 pt-3">
+          <button
+            type="button"
+            data-testid="column-filters-toggle"
+            @click="showColumnFiltersMobile = !showColumnFiltersMobile"
+            :aria-expanded="showColumnFiltersMobile || hasColumnFilters"
+            class="w-full flex items-center justify-between text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
+            <span>
+              Filtrar por columna
+              <span v-if="hasColumnFilters" class="ml-1 text-xs text-purple-600 dark:text-purple-400">
+                ({{ activeColumnFilters.length }} activo{{ activeColumnFilters.length === 1 ? '' : 's' }})
+              </span>
+            </span>
+            <v-icon name="md-keyboardarrowdown" class="transition-transform" :class="showColumnFiltersMobile || hasColumnFilters ? 'rotate-180' : ''" />
+          </button>
+          <div v-if="showColumnFiltersMobile || hasColumnFilters" class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-3" data-testid="column-filters-mobile">
+            <label v-for="field in columnFilterFields" :key="field.key" class="block">
+              <span class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">{{ field.label }}</span>
+              <input
+                v-model="columnFilters[field.key]"
+                type="search"
+                :inputmode="field.key === 'id' ? 'numeric' : 'text'"
+                :placeholder="field.placeholder"
+                class="w-full px-3 py-2 text-sm border rounded-lg outline-none
+                       bg-gray-50 dark:bg-gray-700 text-gray-900 dark:text-gray-100
+                       focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                :class="columnFilters[field.key] ? 'border-purple-500 dark:border-purple-400' : 'border-gray-300 dark:border-gray-600'"
+              />
+            </label>
+            <button
+              v-if="hasColumnFilters"
+              type="button"
+              @click="clearColumnFilters"
+              class="sm:col-span-2 py-2 text-sm font-medium text-purple-600 dark:text-purple-400 border border-purple-300 dark:border-purple-700 rounded-lg"
+            >
+              Limpiar columnas
+            </button>
+          </div>
+        </div>
       </div>
 
       <!-- Desktop Table View -->
@@ -153,6 +196,40 @@
                 <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Dónde está</th>
                 <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Precio</th>
                 <th class="px-6 py-4 text-left text-xs font-semibold text-gray-700 dark:text-gray-300 uppercase tracking-wider">Acciones</th>
+              </tr>
+              <!-- Filtros por columna (§ 147): cada caja busca solo en su columna. -->
+              <tr data-testid="column-filters">
+                <th v-for="field in columnFilterFields" :key="field.key" class="px-3 pb-3 pt-0 text-left font-normal">
+                  <input
+                    v-model="columnFilters[field.key]"
+                    type="search"
+                    :inputmode="field.key === 'id' ? 'numeric' : 'text'"
+                    :data-testid="`column-filter-${field.key}`"
+                    :aria-label="`Filtrar por ${field.label}`"
+                    :placeholder="field.short"
+                    :title="field.placeholder"
+                    class="w-full min-w-0 px-2.5 py-1.5 text-xs border rounded-lg outline-none transition-all
+                           bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100
+                           placeholder-gray-400 dark:placeholder-gray-500
+                           focus:ring-2 focus:ring-purple-500 focus:border-transparent"
+                    :class="[
+                      field.key === 'id' ? 'max-w-[5.5rem]' : '',
+                      columnFilters[field.key] ? 'border-purple-500 dark:border-purple-400' : 'border-gray-300 dark:border-gray-600'
+                    ]"
+                  />
+                </th>
+                <th class="px-3 pb-3 pt-0"></th>
+                <th class="px-3 pb-3 pt-0 text-left font-normal">
+                  <button
+                    v-if="hasColumnFilters"
+                    type="button"
+                    data-testid="column-filters-clear"
+                    @click="clearColumnFilters"
+                    class="text-xs font-medium text-purple-600 dark:text-purple-400 hover:underline whitespace-nowrap"
+                  >
+                    Limpiar columnas
+                  </button>
+                </th>
               </tr>
             </thead>
             <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
@@ -632,6 +709,40 @@ const getUserTenantId = () => {
 const blankFilters = () => ({ search: '', provider: '', branch: '', status: '' })
 const filters = ref(blankFilters())
 
+// Filtros por columna (§ 147): una caja debajo de cada encabezado. Cada caja
+// busca solo en su columna, así que «0023A» en Serial / MAC no trae los
+// equipos cuyo modelo o cliente lo contiene. Se combinan entre sí y con la
+// barra general. Con las mismas reglas de textSearch: sin tildes, sin
+// mayúsculas, sin guiones ni dos puntos, y varias palabras = todas.
+const blankColumnFilters = () => ({ id: '', device: '', serial: '', provider: '', where: '' })
+const columnFilters = ref(blankColumnFilters())
+const COLUMN_TEXT_KEYS = ['device', 'serial', 'provider', 'where']
+const columnFilterFields = [
+  // `short`: el de la tabla, donde la caja es angosta.
+  { key: 'id',       label: 'ID',            placeholder: 'Ej. 287',                           short: '#' },
+  { key: 'device',   label: 'Dispositivo',   placeholder: 'Marca o modelo',                    short: 'Modelo' },
+  { key: 'serial',   label: 'Serial / MAC',  placeholder: 'Serial o MAC',                      short: 'Serial o MAC' },
+  { key: 'provider', label: 'Proveedor',     placeholder: 'Proveedor',                         short: 'Proveedor' },
+  { key: 'where',    label: 'Dónde está',    placeholder: 'Estado, bodega, técnico o cliente', short: 'Estado o lugar' },
+]
+const showColumnFiltersMobile = ref(false)
+
+// Una función por caja con texto. El ID es exacto («28» no trae #287), porque
+// quien lo escribe lo está leyendo de algún lado.
+const activeColumnFilters = computed(() => {
+  const f = columnFilters.value
+  const activos = []
+  const id = String(f.id ?? '').replace(/[#\s]/g, '')
+  if (id) activos.push(d => String(d.id) === id)
+  for (const key of COLUMN_TEXT_KEYS) {
+    const terms = searchTerms(f[key])
+    if (terms.length) activos.push(d => matchesIndex(terms, d._cols[key]))
+  }
+  return activos
+})
+const hasColumnFilters = computed(() => activeColumnFilters.value.length > 0)
+const clearColumnFilters = () => { columnFilters.value = blankColumnFilters() }
+
 // Pagination
 const currentPage = ref(1)
 const itemsPerPage = ref(10)
@@ -646,11 +757,13 @@ const statusOf = (device) => (STATUS_KEYS.includes(device.status) ? device.statu
 const matchingDevices = computed(() => {
   const terms = searchTerms(filters.value.search)
   const { provider, branch } = filters.value
+  const porColumna = activeColumnFilters.value
 
   return devices.value.filter(d =>
     (!terms.length || matchesIndex(terms, d._search)) &&
     (!provider || d.provider_id == provider) &&
-    (!branch || d.branch_id == branch)
+    (!branch || d.branch_id == branch) &&
+    porColumna.every(coincide => coincide(d))
   )
 })
 
@@ -662,13 +775,13 @@ const statusCounts = computed(() => {
 
 const hasActiveFilters = computed(() => {
   const f = filters.value
-  return !!(f.search.trim() || f.provider || f.branch || f.status)
+  return !!(f.search.trim() || f.provider || f.branch || f.status || hasColumnFilters.value)
 })
 
 const statusCards = computed(() => {
   const c = statusCounts.value
   const disponibles = c.stock + c.assigned
-  const conFiltro = !!(filters.value.search.trim() || filters.value.provider || filters.value.branch)
+  const conFiltro = !!(filters.value.search.trim() || filters.value.provider || filters.value.branch || hasColumnFilters.value)
 
   return [
     {
@@ -708,6 +821,7 @@ watch(
   () => [filters.value.search, filters.value.provider, filters.value.branch, filters.value.status],
   () => { currentPage.value = 1 }
 )
+watch(columnFilters, () => { currentPage.value = 1 }, { deep: true })
 watch(totalPages, (last) => { if (currentPage.value > last) currentPage.value = last })
 
 const setStatus = (status) => {
@@ -715,7 +829,10 @@ const setStatus = (status) => {
   filters.value.status = filters.value.status === status ? '' : status
 }
 
-const clearFilters = () => { filters.value = blankFilters() }
+const clearFilters = () => {
+  filters.value = blankFilters()
+  clearColumnFilters()
+}
 
 // Methods
 const loadDevices = async () => {
@@ -738,6 +855,13 @@ const loadDevices = async () => {
         row.id, row.stock_brand, row.stock_model, row.serial, row.mac,
         row.holder_label, row.branch_name, row.provider_name,
       ])
+      // Un índice por columna, con lo mismo que la columna muestra.
+      row._cols = {
+        device:   searchIndex([row.stock_brand, row.stock_model]),
+        serial:   searchIndex([row.serial, row.mac]),
+        provider: searchIndex([row.provider_name]),
+        where:    searchIndex([statusLabel(row.status), row.holder_label, row.branch_name]),
+      }
       return row
     })
   } catch (error) {
