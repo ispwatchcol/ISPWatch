@@ -2534,6 +2534,22 @@ En *Ingresar al inventario* elige **Equipos con serial**:
    motivo para que la corrijas. Un serial o una MAC repetidos **dentro de la misma carga** se
    marcan antes de enviar.
 
+**«Ya tienes otro equipo registrado con este serial»** quiere decir que ese equipo **ya está en
+tu inventario**. El mensaje dice cuál es y dónde está, por ejemplo:
+
+> Ya tienes otro equipo registrado con este serial: ROUTER V2801S · en bodega (Bodega Norte) ·
+> ingresado el 11/11/2026. Ya está en el inventario: no hace falta cargarlo otra vez.
+
+- **En bodega, asignado a alguien o instalado:** no tienes que volver a cargarlo. Quita la fila con
+  la papelera; puedes cerrar la pantalla sin perder nada, porque ese equipo ya estaba guardado.
+- **Dado de baja:** el serial sigue ocupado a propósito, para que el equipo conserve su historial.
+- **Sin modelo:** alguien borró el modelo de ese equipo en *Stock / Modelos*, pero el equipo sigue
+  existiendo. Búscalo por el serial en *Equipos y existencias* y asígnale su modelo con el lápiz.
+
+Si crees haber borrado esos equipos y el mensaje dice que siguen ahí, búscalos por el serial en
+*Equipos y existencias*: el borrado es de uno en uno, y si alguno no se pudo borrar, la pantalla lo
+avisó en ese momento.
+
 Para **corregir** un equipo ya registrado (serial mal escrito, otro proveedor) usa el lápiz en
 *Equipos y existencias*: la ficha tiene los mismos campos, también con buscador.
 5. **Consumir.** El técnico lo ve en *Equipos y materiales usados* de su orden y de su ticket
