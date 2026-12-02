@@ -17,6 +17,22 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.7.0] — 2026-12-02
+
+Inventario con un filtro por columna, para encontrar un serial sin que se mezclen
+modelos, técnicos o clientes. Detalle en la bitácora técnica, sección 147.
+
+### Añadido
+
+- **Equipos y existencias** tiene una cajita debajo de cada título de la tabla
+  (ID, Dispositivo, Serial / MAC, Proveedor y Dónde está). Cada una busca **solo en
+  su columna**: `00239DF8` en *Serial / MAC* trae los equipos con ese pedazo de
+  serial, y nada más. Se combinan entre sí y con la búsqueda de arriba, y las
+  tarjetas de conteo cuentan lo filtrado. El ID es exacto. Valen las mismas reglas
+  que la búsqueda general: sin tildes, sin mayúsculas y sin guiones.
+- En el celular, las mismas cajas están en el recuadro de filtros, bajo **Filtrar por
+  columna**.
+
 ## [1.6.1] — 2026-12-02
 
 Entrar al sistema ya no depende de las mayúsculas, y el alta de personal deja de
