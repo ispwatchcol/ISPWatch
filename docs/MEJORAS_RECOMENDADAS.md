@@ -3166,6 +3166,44 @@ baja primero»), con el mismo criterio con que `InventoryDeviceController::destr
 equipo instalado. Antes de activarlo, contar en producción cuántos equipos hay hoy con
 `stock_id IS NULL` (son los huérfanos que ya existen) y decidir con cada ISP qué hacer con ellos.
 
+### 🔴 P-139 · Un empleado desactivado sigue pudiendo iniciar sesión
+
+Lo encontró la investigación del § 146. `UserController::destroy()` «desactiva» al empleado:
+pone `status = false` y le cambia el **correo personal** (`email`) a `…_deleted_<timestamp>`.
+Pero el login busca por **`email_tenant`**, que no cambia, y `AuthController::login()` no mira
+`status`. Ningún middleware lo mira tampoco. El administrador ve «Usuario desactivado
+correctamente», pero el ex empleado sigue entrando con su usuario y su contraseña, con los
+permisos de su rol.
+
+Desde 1.6.1, dar de alta a otro empleado con ese mismo usuario sí le quita el usuario al
+desactivado. Eso cubre solo el caso de reutilizar el usuario: no cierra el acceso en general.
+
+**Recomendación.** Rechazar el login de `status = false` con el mismo 401 genérico, y además
+revocar sus tokens de Sanctum al desactivarlo. Antes, comprobar en producción quién tiene
+`status = false` y aún inicia sesión (`last_access` posterior a la desactivación). Además del
+personal pueden aparecer clientes del portal, y hay que decidir si un cliente retirado debe
+seguir viendo sus facturas.
+
+### 📋 P-140 · `email_tenant` no es único en la base y hay usuarios de acceso repetidos
+
+Lo encontró la investigación del § 146. La columna no tiene índice único ni índice sobre
+`LOWER(email_tenant)`.
+
+- **El alta de clientes autogenera `nombre.apellido@dominio` sin revisar si ya existe.** Dos
+  «Juan Pérez» comparten usuario. Desde 1.6.1 el login los separa por contraseña. Si los dos
+  tienen la misma contraseña, ninguno entra.
+- **`StoreCustomerRequest` valida `unique:users,email_tenant` con el texto crudo**, que distingue
+  mayúsculas, y el controlador lo pasa a minúsculas **después**. Un `Juan@…` escrito a mano pasa
+  la validación aunque ya exista `juan@…`.
+- **Cada login recorre la tabla entera** (`LOWER(email_tenant) = ?` sin índice). Con miles de
+  clientes en `users` funciona, pero escala mal.
+
+**Recomendación.** Contar en producción los duplicados
+(`GROUP BY LOWER(email_tenant) HAVING COUNT(*) > 1`) y resolverlos con cada ISP. Después, crear un
+índice único sobre `LOWER(email_tenant)` con una migración y `migrate:both` antes de desplegar.
+Mientras tanto, que el alta de clientes agregue un sufijo numérico al autogenerar
+(`juan.perez2@…`) en vez de repetir el usuario.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3345,6 +3383,8 @@ equipo instalado. Antes de activarlo, contar en producción cuántos equipos hay
 | **P-136** | El tablero de tickets mide solución y cierre en calendario: las esperas (`pendiente_*`, sin contacto) cuentan | Un ticket que esperó días al cliente sube el P90 del ISP | 🟡 Media | 📋 Pendiente · decisión de negocio: qué esperas son imputables; la exportación ya trae «Horas en espera» |
 | **P-137** | «Tickets recientes» del tablero muestra la etiqueta del formal en un ISP simple | Dos nombres para el mismo estado en la misma pantalla | 🟢 Baja | 📋 Pendiente · `etiquetaSimple()` como en `TicketBoard` |
 | **P-138** | Borrar un modelo de inventario deja sus equipos sin modelo (`SET NULL`) y borra los saldos de un material (`CASCADE`) | El serial sigue ocupado tras «borrar»; los metros de cada técnico desaparecen sin aviso | 🟡 Media | 📋 Pendiente · `destroy()` debe rechazar un modelo con equipos, saldos o movimientos |
+| **P-139** | Un empleado desactivado sigue pudiendo iniciar sesión: `destroy()` cambia `email` pero el login busca por `email_tenant` y no mira `status` | Un ex empleado conserva el acceso con los permisos de su rol | 🔴 Alta | 📋 Pendiente · rechazar `status = false` en el login y revocar sus tokens |
+| **P-140** | `email_tenant` sin índice único: el alta de clientes autogenera usuarios repetidos y valida la unicidad distinguiendo mayúsculas | Dos cuentas con el mismo usuario; desde 1.6.1 el login las separa por contraseña | 🟡 Media | 📋 Pendiente · contar duplicados, índice único sobre `LOWER(email_tenant)` |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

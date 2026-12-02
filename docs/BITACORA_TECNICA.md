@@ -12226,3 +12226,69 @@ o la clave `errors.serial`.
 (cambia el consejo), sin modelo, y la MAC. Carpeta `tests/Feature/Inventory`: 238 en verde.
 
 **Despliegue.** Sin migraciones. Solo cambia el texto de un 422.
+
+## 146. El usuario de acceso no distingue mayúsculas, y el alta de personal deja de repetir el dominio — 2026-12-02
+
+**El caso.** Mientras se revisaba el § 145, el dueño de la plataforma quiso entrar al tenant 19 con
+su propio usuario de personal para ver el inventario con sus ojos, y no pudo. Su usuario guardado
+tenía mayúsculas y el dominio dos veces, del estilo `Juan_Perez@mi-isp@mi-isp` (nombre y dominio cambiados aquí).
+
+**Tres causas, todas en el código.**
+
+1. **El login comparaba exacto.** `AuthController::login()` hacía
+   `where('email_tenant', $emailTenant)`. En PostgreSQL `=` distingue mayúsculas: `juan_perez@…` no
+   encontraba `Juan_Perez@…`. Las pruebas no lo veían porque escribían el usuario igual que estaba
+   guardado.
+2. **El alta de personal guardaba el usuario tal como llegaba.** `UserController::store()`
+   validaba `email_tenant` como `nullable|string`: sin pasarlo a minúsculas (el alta de clientes sí
+   usa `User::sanitizeEmail`), sin revisar si otra cuenta lo tenía y sin revisar su forma.
+   `StaffNew.vue` arma `${username}${tenant}` pegando «@dominio» al final, así que quien escribía o
+   pegaba el correo completo en «Nombre de usuario» lo guardaba con el dominio repetido. Con el
+   campo vacío se guardaba `@dominio`.
+3. **Editar no lo enviaba nunca.** `EditStaff.vue` mostraba «Nombre de usuario» editable, pero
+   `updateData` no incluía `email_tenant`: cambiarlo no hacía nada y el usuario mal escrito no
+   tenía arreglo desde la pantalla.
+
+**Qué se hizo.**
+
+- **Login** (`findLoginUser()`): `LOWER(email_tenant) = ?` con la entrada en minúsculas. La
+  columna no es única y hay repetidos (P-140: dos clientes «Juan Pérez» autogenerados comparten
+  `juan.perez@dominio`), así que con varias cuentas entra **la única cuya contraseña coincide**. Con
+  cero o con varias no entra nadie y el log registra «Login ambiguo». Antes entraba la que saliera
+  primero, y la otra nunca podía. Se revisan como mucho 5 cuentas, porque cada una cuesta un bcrypt.
+  Un hash que no sea bcrypt en otra cuenta se toma como «no coincide» y no tumba el login. La
+  clave del límite de intentos ya iba en minúsculas, así que `Juan` y `juan` comparten contador.
+- **Alta y edición de personal** (`normalizedFreeLogin()`): minúsculas y ASCII con `sanitizeEmail`,
+  una sola @ con algo antes y después, y nadie **activo** con el mismo usuario en ninguna empresa,
+  porque el login no mira el tenant. Si lo tenía una cuenta **desactivada**, se le libera con
+  `…_deleted_<ts>`, como ya se hacía con su `email`. En `PUT`, un `email_tenant` ausente o vacío
+  conserva el actual: guardar el rol nunca deja a nadie sin acceso.
+- **Pantallas**: `utils/staffLogin.js` (`soloUsuario()` corta en la primera @, quita espacios y
+  pasa a minúsculas mientras se escribe). `StaffNew` exige el usuario. `EditStaff` envía
+  `email_tenant` solo si el operador lo cambió o si el guardado está mal formado, y en ese caso lo
+  avisa en amarillo. No lo reenvía siempre porque el dominio sale del usuario del administrador:
+  alguien con un dominio de antes de renombrar la empresa perdería el acceso solo por guardarle el
+  rol.
+
+**Lo que NO se hizo, a propósito.**
+
+- **No se pasaron a minúsculas los usuarios que ya existen.** Con el login sin mayúsculas no hace
+  falta, y una migración masiva chocaría con los repetidos de P-140 sin saber a quién dejar cada uno.
+- **Sin índice único sobre `LOWER(email_tenant)`**: primero hay que limpiar los repetidos (P-140).
+- **No se tocó la desactivación.** Al investigar apareció **P-139**: `destroy()` cambia el `email`
+  pero no `email_tenant`, y el login no mira `status`, así que **un empleado desactivado sigue
+  entrando**. Es más grave que este caso, pero cerrarlo cambia quién puede entrar (también los
+  clientes del portal con `status = false`) y hay que medirlo antes en producción. Va aparte.
+- **No se escribió en producción desde aquí.** El usuario del dueño se arregló con un `UPDATE` que
+  él corrió en el editor SQL. El hash bcrypt (`$2y$`) se generó y verificó en local. Ojo: el
+  `crypt()` de pgcrypto da `$2a$`, y el `BcryptHasher` de Laravel, que verifica el algoritmo, lo
+  rechazaría con un 500.
+
+**Pruebas.** `ApiLoginTest` +4: mayúsculas en la entrada, mayúsculas en lo guardado, dos cuentas
+con el mismo usuario (entra la de esa contraseña, en los dos sentidos) y dos con el mismo usuario y
+la misma contraseña (401). Nuevo `StaffLoginUsernameTest` (9): alta en minúsculas, dominio
+repetido, `@dominio` vacío, usuario de otra cuenta activa con otras mayúsculas, liberación del de
+una desactivada, edición que corrige el mal formado, la propia cuenta con otras mayúsculas, edición
+sin usuario o con usuario vacío que lo conserva, y usuario de otra cuenta activa al editar.
+
+**Despliegue.** Sin migraciones. Va apilado sobre el PR del § 145 (1.6.0): mergear ese primero.

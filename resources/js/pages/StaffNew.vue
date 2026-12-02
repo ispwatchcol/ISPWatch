@@ -29,13 +29,19 @@
               <input
                 v-model="newMember.username"
                 type="text"
+                data-testid="staff-username"
                 class="flex-1 p-2 bg-white dark:bg-gray-700 focus:outline-none"
                 placeholder="Usuario"
+                autocapitalize="none"
+                @input="newMember.username = soloUsuario(newMember.username)"
               />
               <span class="px-3 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center text-sm border-l dark:border-gray-600">
                 {{ tenant }}
               </span>
             </div>
+            <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Solo el usuario; el dominio lo pone el sistema. Al entrar no importan las mayúsculas.
+            </p>
           </div>
 
           <div>
@@ -167,6 +173,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRouter } from 'vue-router'
 import api from '../services/api.js'
 import NotificationToast from '@/components/NotificationToast.vue'
+import { soloUsuario } from '@/utils/staffLogin'
 
 const router = useRouter()
 
@@ -250,6 +257,12 @@ const saveUser = async () => {
       return
     }
 
+    const usuario = soloUsuario(newMember.value.username)
+    if (!usuario) {
+      toast.value?.warning('Datos incompletos', 'Escribe el nombre de usuario con el que va a entrar.')
+      return
+    }
+
     const userInsert = {
       name: `${newMember.value.name} ${newMember.value.lastname}`.trim(),
       user_name: newMember.value.name,
@@ -258,7 +271,7 @@ const saveUser = async () => {
       tenant_id: tenantId.value,
       role_id: newMember.value.role_id,
       tel: newMember.value.phone,
-      email_tenant: `${newMember.value.username}${tenant.value}`,
+      email_tenant: `${usuario}${tenant.value}`,
       email: newMember.value.email,
     }
 

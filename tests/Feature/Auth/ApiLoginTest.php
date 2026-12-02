@@ -45,12 +45,10 @@ class ApiLoginTest extends TestCase
      */
     private function makeUser(array $overrides = []): User
     {
-        $role = Role::create([
-            'name'        => 'Staff',
-            'code'        => 'staff',
-            'tenant_id'   => $this->tenant->id,
-            'permissions' => ['view_clients'],
-        ]);
+        $role = Role::firstOrCreate(
+            ['code' => 'staff', 'tenant_id' => $this->tenant->id],
+            ['name' => 'Staff', 'permissions' => ['view_clients']],
+        );
 
         // OJO: `email_verified_at` NO está en $fillable de User, así que
         // User::create() lo descarta en silencio y el usuario nace sin verificar
@@ -92,6 +90,72 @@ class ApiLoginTest extends TestCase
             ->assertJsonPath('data.email_tenant', 'juan.perez@isp-test')
             ->assertJsonPath('data.role_code', 'staff')
             ->assertJsonPath('data.permissions', ['view_clients']);
+    }
+
+    #[Test]
+    public function el_usuario_de_acceso_no_distingue_mayusculas(): void
+    {
+        $this->makeUser();
+
+        $this->postJson('/api/login', [
+            'email_tenant' => 'Juan.Perez@ISP-Test',
+            'password'     => 'secreto123',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.email_tenant', 'juan.perez@isp-test');
+    }
+
+    #[Test]
+    public function un_usuario_guardado_con_mayusculas_entra_escribiendolo_en_minusculas(): void
+    {
+        // Caso real (§ 146): el alta de personal guardaba el usuario tal como se
+        // tecleó, y en PostgreSQL «Juan_Perez» y «juan_perez» no coincidían.
+        $this->makeUser(['email_tenant' => 'Juan_Perez@isp-test']);
+
+        $this->postJson('/api/login', [
+            'email_tenant' => 'juan_perez@isp-test',
+            'password'     => 'secreto123',
+        ])->assertOk();
+    }
+
+    #[Test]
+    public function si_dos_cuentas_comparten_el_usuario_entra_la_de_esa_contrasena(): void
+    {
+        // Dos clientes «Juan Pérez» autogenerados comparten juan.perez@dominio.
+        // Antes entraba el que saliera primero, y el otro nunca podía.
+        $primero = $this->makeUser();
+        $segundo = $this->makeUser([
+            'email'        => 'otro.juan@gmail.com',
+            'email_tenant' => 'JUAN.PEREZ@isp-test',
+            'password'     => bcrypt('otra-clave'),
+        ]);
+
+        $this->postJson('/api/login', [
+            'email_tenant' => 'juan.perez@isp-test',
+            'password'     => 'otra-clave',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.id', $segundo->id);
+
+        $this->postJson('/api/login', [
+            'email_tenant' => 'juan.perez@isp-test',
+            'password'     => 'secreto123',
+        ])
+            ->assertOk()
+            ->assertJsonPath('data.id', $primero->id);
+    }
+
+    #[Test]
+    public function si_dos_cuentas_comparten_usuario_y_contrasena_no_entra_ninguna(): void
+    {
+        // No hay manera de saber cuál es: se niega en vez de elegir al azar.
+        $this->makeUser();
+        $this->makeUser(['email' => 'otro.juan@gmail.com', 'email_tenant' => 'Juan.Perez@isp-test']);
+
+        $this->postJson('/api/login', [
+            'email_tenant' => 'juan.perez@isp-test',
+            'password'     => 'secreto123',
+        ])->assertStatus(401);
     }
 
     #[Test]

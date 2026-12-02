@@ -258,8 +258,16 @@ está protegido, tampoco conviene confirmar que existe).
 
 | Campo | Tipo | Reglas |
 |---|---|---|
-| `email_tenant` | string | requerido, máx. 100 |
+| `email_tenant` | string | requerido, máx. 100. **No distingue mayúsculas** |
 | `password` | string | requerido, máx. 100 |
+
+**Cómo se busca la cuenta (desde 1.6.1, bitácora § 146):** se compara
+`LOWER(email_tenant)` con el texto en minúsculas, así que `Juan.Perez@Mi-ISP`
+entra como `juan.perez@mi-isp`. La columna no es única y hay usuarios repetidos
+(dos clientes «Juan Pérez» autogenerados). Si varias cuentas responden al mismo
+usuario, entra **la única cuya contraseña coincide**. Si ninguna coincide, o
+coinciden varias, la respuesta es `401` y el log registra «Login ambiguo». Antes
+entraba la que saliera primero.
 
 **200 OK**
 
@@ -3268,6 +3276,22 @@ columna; «Cerrado» es el último cierre registrado (en un reabierto, el anteri
 | `GET/POST` | `/api/staff` | `view_staff` |
 | `GET/PUT/DELETE` | `/api/staff/{id}` | `view_staff` |
 | `GET` | `/api/roles` | **solo autenticación** |
+
+**`email_tenant` en `POST /api/staff` y `PUT /api/staff/{id}` (desde 1.6.1, § 146):**
+
+- Se guarda en **minúsculas y ASCII**, con `User::sanitizeEmail`, igual que el
+  de los clientes.
+- `422` en `email_tenant` si no tiene la forma `usuario@dominio` con **una
+  sola @**, por ejemplo `@dominio` o el dominio repetido
+  `x@dominio@dominio`.
+- `422` en `email_tenant` si lo usa otra cuenta **activa**, aunque cambien las
+  mayúsculas. Se busca en **todas** las empresas, porque el login no mira el
+  tenant.
+- Si lo tiene una cuenta **desactivada**, se le libera renombrando su usuario
+  a `…_deleted_<timestamp>`, como ya se hacía con su `email`.
+- En `PUT`, no mandarlo o mandarlo vacío **conserva** el usuario actual.
+  La pantalla «Editar usuario» solo lo envía si el operador lo cambió o si el
+  guardado está mal formado.
 | `POST/PUT/DELETE` | `/api/roles[/{id}]` | `manage_roles` |
 | `GET` | `/api/roles/permissions` | `manage_roles` |
 

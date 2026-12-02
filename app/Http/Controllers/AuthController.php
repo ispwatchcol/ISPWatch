@@ -18,6 +18,9 @@ class AuthController extends Controller
     private const MAX_ATTEMPTS = 5;
     private const DECAY_MINUTES = 1;
 
+    /** Tope de cuentas con el mismo usuario a desempatar: cada una cuesta un bcrypt. */
+    private const MAX_LOGIN_CANDIDATES = 5;
+
     public function login(Request $request)
     {
         try {
@@ -65,7 +68,9 @@ class AuthController extends Controller
             }
 
             // ===== 4. BUSCAR USUARIO =====
-            $user = User::with('role')->where('email_tenant', $emailTenant)->first();
+            // Sin distinguir mayúsculas: «Juan_Perez@…» y «juan_perez@…» son el
+            // mismo usuario (§ 146).
+            $user = $this->findLoginUser($emailTenant, (string) $request->password);
 
             if (!$user) {
                 $this->handleFailedAttempt($request, $rateLimitKey, $emailTenant);
@@ -169,6 +174,52 @@ class AuthController extends Controller
                 'message' => 'Error interno del servidor.',
             ], 500);
         }
+    }
+
+    /**
+     * La cuenta de un usuario de acceso, sin distinguir mayúsculas (§ 146).
+     *
+     * Antes era un `where('email_tenant', …)` exacto. En PostgreSQL eso
+     * distingue mayúsculas, y el alta de personal guardaba el usuario tal como
+     * se tecleó: quien lo creó «Juan_Perez@…» no podía entrar como «juan_perez@…».
+     *
+     * `email_tenant` no tiene índice único y hay usuarios repetidos (dos clientes
+     * «Juan Pérez» autogenerados comparten juan.perez@dominio). Si varias cuentas
+     * responden al mismo usuario, entra la única cuya contraseña coincide. Con
+     * cero o con varias no entra nadie, en vez de la que saliera primero.
+     */
+    private function findLoginUser(string $emailTenant, string $password): ?User
+    {
+        $candidatos = User::with('role')
+            ->whereRaw('LOWER(email_tenant) = ?', [mb_strtolower($emailTenant)])
+            ->orderBy('id')
+            ->limit(self::MAX_LOGIN_CANDIDATES)
+            ->get();
+
+        if ($candidatos->count() <= 1) {
+            return $candidatos->first();
+        }
+
+        $conEsaClave = $candidatos->filter(function (User $candidato) use ($password) {
+            try {
+                return $candidato->password && Hash::check($password, $candidato->password);
+            } catch (\RuntimeException) {
+                // Un hash que no es bcrypt en OTRA cuenta no debe tumbar el login.
+                return false;
+            }
+        });
+
+        if ($conEsaClave->count() === 1) {
+            return $conEsaClave->first();
+        }
+
+        Log::warning('Login ambiguo: varias cuentas comparten el usuario de acceso', [
+            'email_tenant'  => $emailTenant,
+            'cuentas'       => $candidatos->pluck('id')->all(),
+            'con_esa_clave' => $conEsaClave->count(),
+        ]);
+
+        return null;
     }
 
     /**
