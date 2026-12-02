@@ -17,6 +17,36 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.6.0] — 2026-12-02
+
+Tiempos de soporte con mediana y percentiles, pagos que no entran dos veces, una
+facturación mensual que no se cae por un solo cliente, y un inventario que dice
+dónde está el equipo repetido. Detalle en la bitácora técnica, secciones 139 a 145.
+
+### Añadido
+
+- **Soporte → Estadísticas** muestra la **mediana, el P90 y el P95** del tiempo
+  hasta la solución y hasta el cierre, no solo el promedio. Tiene filtros
+  (incluidos router y sectorial) y el botón **«Exportar CSV»** con todos los
+  tickets del filtro. «Este mes» y las fechas del archivo van en hora de
+  Colombia. Funciona igual en el flujo simple y en el formal.
+
+### Corregido
+
+- **Un pago reenviado ya no entra dos veces.** Si la pantalla se queda esperando
+  mientras reconecta al cliente y se vuelve a enviar, el sistema reconoce el
+  mismo pago. Si se registra a mano uno idéntico a uno reciente, avisa.
+- **La facturación mensual ya no se corta entera por el error de un solo
+  cliente o router**: los demás se facturan y el error queda anotado.
+- **La cartera del instalador ya no asigna a una factura más de lo que esta
+  todavía debe.**
+- **«Ya tienes otro equipo registrado con este serial» dice ahora cuál y dónde
+  está**: el modelo, si está en bodega, a quién está asignado o en casa de quién
+  está instalado, y la fecha de ingreso. Si ya está en el inventario, lo dice:
+  no hace falta cargarlo otra vez. Lo mismo con la MAC.
+
+---
+
 ## [1.5.0] — 2026-11-26
 
 El técnico ve sólo sus equipos. Detalle en la bitácora técnica, sección 138.
