@@ -17,6 +17,12 @@ use Illuminate\Validation\ValidationException;
 
 class InventoryDeviceController extends Controller
 {
+    /**
+     * Zona de las fechas que se le muestran al operador. La base guarda en UTC
+     * (`config/app.php`); es la misma convención que `TicketMetrics::ZONA`.
+     */
+    private const ZONA_OPERADOR = 'America/Bogota';
+
     public function __construct(
         private InventoryLedger $ledger,
         private InventoryExpenseRecorder $expenseRecorder,
@@ -248,8 +254,8 @@ class InventoryDeviceController extends Controller
             'provider_id' => ['nullable', 'integer', $delTenant('inventory_provider')],
             'user_id'     => ['nullable', 'integer', $delTenant('users')],
             'branch_id'   => ['nullable', 'integer', $delTenant('inventory_branch')],
-            'serial'      => ['nullable', 'string', 'max:255', $this->uniqueIgnoringCase('serial', $tenantId, $device, 'Ya tienes otro equipo registrado con este serial.')],
-            'mac'         => ['nullable', 'string', 'max:255', $this->uniqueIgnoringCase('mac', $tenantId, $device, 'Ya tienes otro equipo registrado con esta MAC.')],
+            'serial'      => ['nullable', 'string', 'max:255', $this->uniqueIgnoringCase('serial', $tenantId, $device, 'Ya tienes otro equipo registrado con este serial')],
+            'mac'         => ['nullable', 'string', 'max:255', $this->uniqueIgnoringCase('mac', $tenantId, $device, 'Ya tienes otro equipo registrado con esta MAC')],
         ];
     }
 
@@ -281,6 +287,9 @@ class InventoryDeviceController extends Controller
      * `LOWER()` en la consulta es lo mismo que indexa la migración
      * 2026_09_21_000001, así que la validación y el índice único no pueden
      * discrepar.
+     *
+     * `$message` va sin punto final: la regla le añade dónde está el equipo
+     * que ya tiene ese serial o esa MAC (ver existingDeviceSummary()).
      */
     private function uniqueIgnoringCase(string $column, ?int $tenantId, ?InventoryDevice $device, string $message): \Closure
     {
@@ -291,16 +300,63 @@ class InventoryDeviceController extends Controller
                 return;
             }
 
-            $existe = DB::table('inventory_device')
+            $existenteId = DB::table('inventory_device')
                 ->where('tenant_id', $tenantId)
                 ->whereRaw("LOWER({$column}) = ?", [$comparable])
                 ->when($device, fn ($query) => $query->where('id', '!=', $device->id))
-                ->exists();
+                ->value('id');
 
-            if ($existe) {
-                $fail($message);
+            if ($existenteId) {
+                $fail($message . $this->existingDeviceSummary((int) $existenteId));
             }
         };
+    }
+
+    /**
+     * Qué equipo ya tiene ese serial o esa MAC, y dónde está.
+     *
+     * «Ya tienes otro equipo registrado» a secas no daba ninguna pista (§ 145).
+     * Una operadora digitó una tarde entera 56 seriales que llevaban tres
+     * semanas en bodega, creyendo que los había borrado, y cada fila le decía
+     * sólo «duplicado». No tenía cómo saber que esos equipos ya estaban cargados
+     * ni que podía cerrar la pantalla sin perder nada. Con el modelo, el estado
+     * y la fecha de ingreso se ve en el acto.
+     *
+     * Sólo se describe un equipo del MISMO tenant: la consulta de la regla ya
+     * filtra por `tenant_id`, así que no se filtra nada de otra empresa.
+     *
+     * «sin modelo» es el equipo cuyo modelo se borró: la llave foránea deja
+     * `stock_id` en NULL y el serial sigue ocupado (P-138).
+     */
+    private function existingDeviceSummary(int $deviceId): string
+    {
+        $existente = InventoryDevice::withoutTenantScope()
+            ->with(['stock', 'branch', 'holder', 'customer', 'latestInstallationLine.installation.prospect'])
+            ->find($deviceId);
+
+        if (!$existente) {
+            return '.';
+        }
+
+        $donde = match ($existente->status) {
+            InventoryDevice::STATUS_STOCK     => 'en bodega' . ($existente->branch?->name ? " ({$existente->branch->name})" : ''),
+            InventoryDevice::STATUS_ASSIGNED  => 'asignado a ' . ($this->userName($existente->holder) ?? 'un usuario'),
+            InventoryDevice::STATUS_INSTALLED => lcfirst($this->installedLabel($this->installedFor($existente))),
+            InventoryDevice::STATUS_RETIRED   => 'dado de baja',
+            default                           => (string) $existente->status,
+        };
+
+        $partes = [$existente->stock?->label() ?? 'sin modelo', $donde];
+
+        if ($existente->created_at) {
+            $partes[] = 'ingresado el ' . $existente->created_at->copy()->setTimezone(self::ZONA_OPERADOR)->format('d/m/Y');
+        }
+
+        $consejo = $existente->status === InventoryDevice::STATUS_RETIRED
+            ? ' Un equipo de baja conserva su serial para no perder su historial.'
+            : ' Ya está en el inventario: no hace falta cargarlo otra vez.';
+
+        return ': ' . implode(' · ', $partes) . '.' . $consejo;
     }
 
     /** En español y diciendo QUÉ campo choca: "status code 422" no le sirve a nadie. */

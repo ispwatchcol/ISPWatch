@@ -4,6 +4,7 @@ namespace Tests\Feature\Inventory;
 
 use App\Models\CustomerInstallation;
 use App\Models\InstallationEquipment;
+use App\Models\InventoryBranch;
 use App\Models\InventoryDevice;
 use App\Models\InventoryStock;
 use App\Models\Role;
@@ -115,17 +116,116 @@ class InventoryDeviceCrudTest extends TestCase
         ]);
     }
 
+    /**
+     * El mensaje dice QUÉ equipo tiene ya el serial y dónde está (§ 145).
+     *
+     * La fecha va en hora de Bogotá: las 03:00 UTC del 12 son las 22:00 del 11,
+     * y la operadora recuerda haberlo cargado el 11.
+     */
     #[Test]
     public function el_serial_repetido_dentro_de_la_empresa_se_rechaza_en_español(): void
     {
+        $this->travelTo('2026-11-12 03:00:00');
         $this->device(['serial' => 'SN-001', 'mac' => 'AA:BB:CC:DD:EE:01']);
+        $this->travelBack();
 
         $this->postJson('/api/inventory', [
             'stock_id' => $this->stock->id,
             'serial'   => 'SN-001',
         ])
             ->assertStatus(422)
-            ->assertJsonPath('errors.serial.0', 'Ya tienes otro equipo registrado con este serial.');
+            ->assertJsonPath(
+                'errors.serial.0',
+                'Ya tienes otro equipo registrado con este serial: MIKROTIK LDF · en bodega · ingresado el 11/11/2026.'
+                . ' Ya está en el inventario: no hace falta cargarlo otra vez.'
+            );
+    }
+
+    #[Test]
+    public function el_duplicado_nombra_la_bodega_donde_esta(): void
+    {
+        $bodega = InventoryBranch::create(['name' => 'Bodega Norte']);
+        $this->device(['serial' => 'SN-001'])->forceFill(['branch_id' => $bodega->id])->save();
+
+        $mensaje = $this->postJson('/api/inventory', ['stock_id' => $this->stock->id, 'serial' => 'sn-001'])
+            ->assertStatus(422)
+            ->json('errors.serial.0');
+
+        $this->assertStringContainsString('MIKROTIK LDF · en bodega (Bodega Norte)', $mensaje);
+    }
+
+    #[Test]
+    public function el_duplicado_dice_a_quien_esta_asignado(): void
+    {
+        $tecnico = User::factory()->create([
+            'tenant_id' => $this->tenant->id, 'user_name' => 'Juan', 'user_lastname' => 'Pérez',
+        ]);
+        $this->device(['serial' => 'SN-001'])
+            ->forceFill(['status' => InventoryDevice::STATUS_ASSIGNED, 'user_id' => $tecnico->id])->save();
+
+        $mensaje = $this->postJson('/api/inventory', ['stock_id' => $this->stock->id, 'serial' => 'SN-001'])
+            ->assertStatus(422)
+            ->json('errors.serial.0');
+
+        $this->assertStringContainsString('asignado a Juan Pérez', $mensaje);
+    }
+
+    #[Test]
+    public function el_duplicado_dice_en_casa_de_que_cliente_esta_instalado(): void
+    {
+        $cliente = User::factory()->create([
+            'tenant_id' => $this->tenant->id, 'user_name' => 'María', 'user_lastname' => 'Gómez',
+        ]);
+        $this->device(['serial' => 'SN-001'])
+            ->forceFill(['status' => InventoryDevice::STATUS_INSTALLED, 'customer_id' => $cliente->id])->save();
+
+        $mensaje = $this->postJson('/api/inventory', ['stock_id' => $this->stock->id, 'serial' => 'SN-001'])
+            ->assertStatus(422)
+            ->json('errors.serial.0');
+
+        $this->assertStringContainsString('instalado · Cliente: María Gómez', $mensaje);
+    }
+
+    /** De baja el serial sigue ocupado, y el mensaje explica por qué en vez de «ya está en el inventario». */
+    #[Test]
+    public function el_duplicado_de_baja_explica_por_que_el_serial_sigue_ocupado(): void
+    {
+        $this->device(['serial' => 'SN-001'])->forceFill(['status' => InventoryDevice::STATUS_RETIRED])->save();
+
+        $mensaje = $this->postJson('/api/inventory', ['stock_id' => $this->stock->id, 'serial' => 'SN-001'])
+            ->assertStatus(422)
+            ->json('errors.serial.0');
+
+        $this->assertStringContainsString('dado de baja', $mensaje);
+        $this->assertStringContainsString('conserva su serial', $mensaje);
+        $this->assertStringNotContainsString('no hace falta cargarlo', $mensaje);
+    }
+
+    /** Borrar el modelo deja el equipo con stock_id NULL y el serial ocupado (P-138). */
+    #[Test]
+    public function el_duplicado_cuyo_modelo_se_borro_sale_sin_modelo(): void
+    {
+        $this->device(['serial' => 'SN-001'])->forceFill(['stock_id' => null])->save();
+
+        $mensaje = $this->postJson('/api/inventory', ['stock_id' => $this->stock->id, 'serial' => 'SN-001'])
+            ->assertStatus(422)
+            ->json('errors.serial.0');
+
+        $this->assertStringStartsWith('Ya tienes otro equipo registrado con este serial: sin modelo · en bodega', $mensaje);
+    }
+
+    #[Test]
+    public function la_mac_repetida_tambien_dice_donde_esta_el_equipo(): void
+    {
+        $this->device(['serial' => 'SN-001', 'mac' => 'AA:BB:CC:DD:EE:01']);
+
+        $mensaje = $this->postJson('/api/inventory', [
+            'stock_id' => $this->stock->id, 'serial' => 'SN-002', 'mac' => 'aa:bb:cc:dd:ee:01',
+        ])
+            ->assertStatus(422)
+            ->json('errors.mac.0');
+
+        $this->assertStringStartsWith('Ya tienes otro equipo registrado con esta MAC: MIKROTIK LDF · en bodega', $mensaje);
     }
 
     #[Test]

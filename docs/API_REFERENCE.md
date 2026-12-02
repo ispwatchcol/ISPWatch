@@ -2122,8 +2122,32 @@ Todos con alcance de tenant vía `BelongsToTenant`. Sustituyeron al acceso direc
 máx. 255 y **únicos dentro del tenant**, no en toda la base. Desde 2026-09-10 el `unique` lleva
 `where tenant_id`: antes era global y el serial de OTRA empresa devolvía un 422 diciendo "ya está
 en uso" sobre un equipo que el cliente no tenía ni podía ver. Es el mismo criterio que ya usaba
-la carga masiva (`InventoryImport`). Los mensajes de choque van en español y nombran el campo:
-`"Ya tienes otro equipo registrado con este serial."`.
+la carga masiva (`InventoryImport`). Los mensajes de choque van en español y nombran el campo.
+
+Desde 1.6.0 (§ 145 de la bitácora) el mensaje dice además **qué equipo tiene ya ese valor y dónde
+está**: modelo, estado con su custodio y fecha de ingreso en hora de Bogotá, y un consejo final:
+
+```json
+{
+  "message": "Ya tienes otro equipo registrado con este serial: …",
+  "errors": {
+    "serial": ["Ya tienes otro equipo registrado con este serial: MIKROTIK LDF · en bodega (Bodega Norte) · ingresado el 11/11/2026. Ya está en el inventario: no hace falta cargarlo otra vez."]
+  }
+}
+```
+
+| Estado del equipo existente | Tramo de «dónde está» | Consejo final |
+|---|---|---|
+| `stock` | `en bodega` o `en bodega (<sucursal>)` | `Ya está en el inventario: no hace falta cargarlo otra vez.` |
+| `assigned` | `asignado a <nombre>` | igual |
+| `installed` | `instalado · Cliente: <nombre>` o `instalado · Prospecto: <nombre> (orden #N)` | igual |
+| `retired` | `dado de baja` | `Un equipo de baja conserva su serial para no perder su historial.` |
+
+El modelo sale como `sin modelo` cuando se borró (`stock_id` NULL, P-138). Con la MAC funciona
+igual, con el prefijo `Ya tienes otro equipo registrado con esta MAC`. **Ojo:** quien
+comparaba el texto exacto `"Ya tienes otro equipo registrado con este serial."` debe pasar a
+comprobar el prefijo, o simplemente la presencia de `errors.serial` o `errors.mac`. Solo se
+describe un equipo del mismo tenant: la regla filtra por `tenant_id` antes de buscar.
 
 > **Los cuatro `DELETE` exigen `delete_inventory` desde 2026-09-11 (KAN-99).** Antes bastaba
 > `view_inventory` —un permiso de lectura— para borrar equipos, stock, proveedores y sucursales.

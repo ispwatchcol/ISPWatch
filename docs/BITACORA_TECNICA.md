@@ -12153,3 +12153,76 @@ espera). `TicketReportsTest` adaptado (el cierre exige ticket cerrado; columna �
 solución»). Recorrido de navegador `tests/Browser/metricas-tickets.mjs`.
 
 **Despliegue.** Sin migraciones. Sólo lectura.
+
+---
+
+## 145. «Ya tienes otro equipo registrado con este serial» dice cuál y dónde está — 2026-12-02
+
+**El caso.** Tenant 19, 2026-12-01 por la tarde. Una operadora digitó 56 seriales VSOL en
+*Ingresar al inventario → Equipos con serial* y **todas** las filas volvieron con «Ya tienes otro
+equipo registrado con este serial». Ella aseguraba haber borrado antes «todos los de ese tipo» y
+temía perder el trabajo de la tarde si cerraba la pantalla.
+
+**Lo que había en la base** (consultas de solo lectura que el usuario corrió en el editor SQL):
+
+- 66 VSOL en el tenant: 60 en bodega y 6 instalados. Ninguno huérfano (`stock_id` NULL).
+- Los 56 de la pantalla estaban **todos** cargados: 55 en el modelo 45 («ROUTER V2801S-»),
+  ingresados el **2026-11-11 entre las 16:55 y las 17:27**, y 1 en el modelo 26 («V2801SC»).
+  Ninguno tenía movimientos distintos de la entrada, líneas de ticket ni de instalación.
+- **No hubo borrado.** En *Equipos y existencias* se borra de uno en uno y la pantalla muestra el
+  rechazo si lo hay; no existe un borrado masivo que pudiera haber fallado en silencio.
+- Tres equipos del lote de noviembre siguen en bodega y no estaban en la pantalla de ella
+  (`VSOL00239C48`, `VSOL0023A21C`, `VSOL0023AD48`): queda que el ISP los revise físicamente.
+
+**La causa no es un error de datos: es el mensaje.** El 422 era correcto, pero no decía nada que
+le permitiera a ella entender que esos equipos ya estaban en el inventario y que podía cerrar la
+pantalla sin perder nada. El diagnóstico costó una tarde y cinco consultas en producción.
+
+**Hipótesis descartada en el camino: el modelo borrado.** `InventoryStockController::destroy()`
+borra sin comprobar nada y `inventory_device.stock_id` es `SET NULL`, así que borrar un modelo deja
+sus equipos **huérfanos con el serial ocupado**. Encaja con «borré todos los de ese tipo», pero
+la consulta mostró 0 huérfanos. Es un bug real aunque no fuera este caso, y además
+`inventory_balances.stock_id` es `CASCADE` (borrar un material borra los saldos de cada técnico).
+Queda como **P-138**, sin resolver en esta entrega.
+
+**Qué se hizo.** `uniqueIgnoringCase()` busca el `id` del equipo que choca en vez de un
+`exists()`, y `existingDeviceSummary()` arma la cola del mensaje:
+
+```
+Ya tienes otro equipo registrado con este serial: ROUTER V2801S- · en bodega (Bodega Norte) ·
+ingresado el 11/11/2026. Ya está en el inventario: no hace falta cargarlo otra vez.
+```
+
+- **Dónde está**: reutiliza lo mismo que la lista de equipos (`userName()`, `installedFor()`,
+  `installedLabel()`), así que «instalado · Prospecto: … (orden #N)» sale igual que en la lista.
+- **De baja** cambia el consejo («conserva su serial para no perder su historial»): ahí decir «ya
+  está en el inventario» sería falso.
+- **Sin modelo** es el huérfano de P-138: el mensaje al menos lo nombra.
+- **Fecha en America/Bogota** (`ZONA_OPERADOR`, la convención de `TicketMetrics::ZONA`). La base
+  guarda en UTC: el lote de las 17:27 del 11 en Bogotá son las 22:27 UTC, todavía el 11, pero una
+  carga después de las 19:00 saldría con la fecha del día siguiente.
+- **Sin fuga entre empresas**: la búsqueda ya filtra por `tenant_id`; el modelo se carga con
+  `withoutTenantScope()` por `id` solo después de ese filtro.
+- **Sin cambios en el frontend**: *Ingresar al inventario* y la ficha del equipo ya muestran
+  `errors.serial[0]` / `errors.mac[0]` tal cual, debajo de la fila.
+
+**Contrato.** El texto exacto anterior desaparece (API_REFERENCE, contrato de `/api/inventory`).
+El prefijo se conserva sin el punto final; quien comparaba el texto completo debe mirar el prefijo
+o la clave `errors.serial`.
+
+**Lo que NO se hizo, a propósito.**
+
+- **No se cargó nada por SQL.** Desde la sesión de desarrollo no se escribe en producción (KAN-95 y
+  la política de la sesión); y aunque se hubiera podido, no hacía falta, porque los equipos ya
+  estaban. Transcribir 56 seriales de fotos del celular dio 6 errores de un carácter que solo la
+  comparación contra la base reveló: una carga «a mano» habría creado 6 equipos fantasma.
+- **No se borró el lote de noviembre.** Estaba intacto y correcto; borrarlo para volver a cargarlo
+  habría anulado su gasto de entrada y movido la fecha de ingreso sin ganar nada.
+- **Sin botón «quitar los que ya existen»** en la pantalla de ingreso: con el mensaje nuevo la
+  operadora ya sabe que puede quitar las filas o cerrar.
+
+**Pruebas.** `InventoryDeviceCrudTest` +6: mensaje completo con la fecha convertida (03:00 UTC del
+12 → 11/11), bodega con nombre, asignado a una persona, instalado en casa de un cliente, de baja
+(cambia el consejo), sin modelo, y la MAC. Carpeta `tests/Feature/Inventory`: 238 en verde.
+
+**Despliegue.** Sin migraciones. Solo cambia el texto de un 422.

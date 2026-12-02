@@ -3145,6 +3145,27 @@ calendario. Hoy la exportación ya trae «Horas en espera» para estimarlo.
 mientras `by_status` y la cola usan las del simple («En proceso»). Cosmético. **Recomendación.**
 Mapear con `TicketWorkflow::etiquetaSimple()` como hace `TicketBoard`.
 
+### 📋 P-138 · Borrar un modelo de inventario deja sus equipos sin modelo y sus saldos borrados
+
+Lo encontró la investigación del § 145 (no fue la causa de aquel caso).
+`InventoryStockController::destroy()` hace un `delete()` sin comprobar nada, y las llaves foráneas
+deciden qué pasa con lo que cuelga del modelo:
+
+- `inventory_device.stock_id` es **`SET NULL`**: los equipos quedan en el inventario **sin modelo**,
+  pero conservan el serial, que sigue ocupado. Quien borró el modelo cree haber borrado sus equipos;
+  al volver a cargarlos recibe «Ya tienes otro equipo registrado con este serial». Desde 1.6.0 el
+  mensaje dice «sin modelo», pero el equipo huérfano sigue ahí.
+- `inventory_balances.stock_id` es **`CASCADE`**: borrar un **material** borra sus saldos por
+  custodio **sin aviso**. Los metros que tenía cada técnico desaparecen, y el kardex
+  (`inventory_movements.stock_id` es `SET NULL`) queda con movimientos de un producto que ya no
+  existe.
+
+**Recomendación.** Que `destroy()` rechace con 422 un modelo que tenga equipos, saldos distintos de
+cero o movimientos, y diga cuántos («Este modelo tiene 58 equipos en bodega: bórralos o dalos de
+baja primero»), con el mismo criterio con que `InventoryDeviceController::destroy()` rechaza un
+equipo instalado. Antes de activarlo, contar en producción cuántos equipos hay hoy con
+`stock_id IS NULL` (son los huérfanos que ya existen) y decidir con cada ISP qué hacer con ellos.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3323,6 +3344,7 @@ Mapear con `TicketWorkflow::etiquetaSimple()` como hace `TicketBoard`.
 | **P-135** | Los CSV de facturas, recaudos y gastos escriben el texto libre sin neutralizar fórmulas (`=`, `+`, `-`, `@`) | Un nombre o referencia malicioso se ejecuta como fórmula al abrir el archivo en Excel | 🟡 Media | 📋 Pendiente · aplicar `ExportsCsv::csvText()` a los campos de texto (no a importes) |
 | **P-136** | El tablero de tickets mide solución y cierre en calendario: las esperas (`pendiente_*`, sin contacto) cuentan | Un ticket que esperó días al cliente sube el P90 del ISP | 🟡 Media | 📋 Pendiente · decisión de negocio: qué esperas son imputables; la exportación ya trae «Horas en espera» |
 | **P-137** | «Tickets recientes» del tablero muestra la etiqueta del formal en un ISP simple | Dos nombres para el mismo estado en la misma pantalla | 🟢 Baja | 📋 Pendiente · `etiquetaSimple()` como en `TicketBoard` |
+| **P-138** | Borrar un modelo de inventario deja sus equipos sin modelo (`SET NULL`) y borra los saldos de un material (`CASCADE`) | El serial sigue ocupado tras «borrar»; los metros de cada técnico desaparecen sin aviso | 🟡 Media | 📋 Pendiente · `destroy()` debe rechazar un modelo con equipos, saldos o movimientos |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |
