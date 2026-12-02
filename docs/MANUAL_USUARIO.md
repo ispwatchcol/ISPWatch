@@ -65,7 +65,8 @@ devuelve solo. No hay que entrar a ningún equipo a mano.
    Es un correo especial que crea el sistema, con la forma
    `nombre.apellido@nombre-de-tu-empresa`.
    Por ejemplo: `maria.gomez@mi-isp`.
-4. Escribe tu contraseña.
+   **No importan las mayúsculas**: `Maria.Gomez@Mi-ISP` también entra (desde la versión 1.6.1).
+4. Escribe tu contraseña. Aquí **sí** importan las mayúsculas.
 5. Si quieres que el sistema te recuerde en este computador, marca **Recordarme**.
 6. Pulsa **Ingresar**.
 
@@ -73,7 +74,7 @@ devuelve solo. No hay que entrar a ningún equipo a mano.
 
 | Mensaje | Qué significa | Qué hacer |
 |---|---|---|
-| *"Credenciales incorrectas"* | El usuario o la contraseña no coinciden | Revisa que uses el correo **de acceso**, no el personal |
+| *"Credenciales incorrectas"* | El usuario o la contraseña no coinciden | Revisa que uses el correo **de acceso**, no el personal. Si sigue fallando, pide al administrador que te muestre tu usuario exacto en **Personal** |
 | *"Por favor verifica tu correo electrónico..."* | Tu cuenta existe pero nunca confirmaste el correo | Busca el correo de confirmación en tu bandeja (revisa también correo no deseado). Si no llegó, usa **Reenviar verificación** |
 | *"Demasiados intentos. Espera N segundos"* | Fallaste la contraseña 5 veces en un minuto | Espera el tiempo que indica e inténtalo de nuevo |
 | *"Entrada no válida detectada"* | Escribiste caracteres que el sistema bloquea por seguridad (comillas, punto y coma) | Escribe sólo el correo, sin símbolos raros |
@@ -2761,6 +2762,19 @@ Para cargar muchos equipos de golpe, ve a **Acciones masivas → Importar invent
 
 **Personal → Nuevo.** Llena nombre, correo, contraseña y **rol**.
 El rol es lo que determina qué podrá ver y hacer.
+
+**Nombre de usuario** es con lo que el empleado va a entrar. Escribe **solo el usuario**
+(`juan_perez`). El dominio de tu empresa (`@mi-isp`) lo pone el sistema y aparece al lado del
+campo. Si escribes o pegas el correo completo, la pantalla corta en la @ para que el dominio no
+quede repetido. El usuario se guarda en minúsculas y, al entrar, da igual cómo se escriban las
+mayúsculas. Si otro empleado activo ya tiene ese usuario, el sistema lo rechaza y hay que elegir
+otro. Si lo tenía un empleado desactivado, se le quita a él y queda libre.
+
+**Cambiar el usuario de un empleado:** **Personal → Editar**, cambia **Nombre de usuario** y
+guarda. Antes de la versión 1.6.1 ese campo se podía editar, pero el cambio no se guardaba. Si
+el usuario actual está mal escrito (por ejemplo, con el dominio dos veces), la pantalla lo
+avisa en amarillo y lo corrige al guardar. Avísale al empleado de su usuario nuevo: el de
+antes deja de funcionar.
 
 ### 16.2 Roles y permisos
 

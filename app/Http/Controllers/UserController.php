@@ -9,6 +9,7 @@ use App\Traits\FixesSequences;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
@@ -98,6 +99,10 @@ class UserController extends Controller
             ], 403);
         }
         $data['tenant_id'] = $authTenantId;
+
+        if (array_key_exists('email_tenant', $data)) {
+            $data['email_tenant'] = $this->normalizedFreeLogin($data['email_tenant']);
+        }
 
         $existingDisabledUser = User::where('email', $data['email'])
             ->where('status', false)
@@ -200,6 +205,16 @@ class UserController extends Controller
             'password' => 'nullable|string|min:6',
         ]);
 
+        // Un usuario vacío no borra el acceso: se deja el que tenía.
+        if (array_key_exists('email_tenant', $data)) {
+            $login = $this->normalizedFreeLogin($data['email_tenant'], $user->id);
+            if ($login === null) {
+                unset($data['email_tenant']);
+            } else {
+                $data['email_tenant'] = $login;
+            }
+        }
+
         if (isset($data['email'])) {
             $existingDisabledUser = User::where('email', $data['email'])
                 ->where('status', false)
@@ -256,6 +271,55 @@ class UserController extends Controller
             'success' => true,
             'message' => 'Usuario desactivado correctamente.',
         ]);
+    }
+
+    /**
+     * El usuario de acceso del personal, normalizado y libre (§ 146).
+     *
+     * Antes se guardaba tal como llegaba: con mayúsculas, sin revisar si otra
+     * cuenta ya lo tenía, y con el dominio repetido cuando el operador escribía
+     * el correo completo en «Nombre de usuario», porque la pantalla le pega
+     * «@dominio» al final. Así nació `Juan_Perez@mi-isp@mi-isp`.
+     *
+     * - Se guarda en minúsculas y en ASCII, igual que el de los clientes.
+     * - Debe llevar una sola @, con algo antes y después.
+     * - No puede tenerlo otra cuenta activa. El login no mira el tenant, así
+     *   que se busca en todas las cuentas. Si lo tiene una cuenta desactivada,
+     *   se le libera, como ya se hacía con su correo personal.
+     */
+    private function normalizedFreeLogin(?string $raw, ?int $ignoreUserId = null): ?string
+    {
+        if ($raw === null || trim($raw) === '') {
+            return null;
+        }
+
+        $login = User::sanitizeEmail($raw);
+        [$usuario, $dominio] = array_pad(explode('@', $login, 2), 2, '');
+
+        if ($usuario === '' || $dominio === '' || str_contains($dominio, '@')) {
+            throw ValidationException::withMessages([
+                'email_tenant' => ['El usuario de acceso debe tener la forma usuario@dominio, con una sola @. Escribe solo el usuario: el dominio lo agrega el sistema.'],
+            ]);
+        }
+
+        $mismoLogin = User::query()
+            ->whereRaw('LOWER(email_tenant) = ?', [$login])
+            ->when($ignoreUserId, fn ($q, $id) => $q->where('id', '!=', $id))
+            ->get();
+
+        if ($mismoLogin->contains(fn (User $otro) => $otro->status !== false)) {
+            throw ValidationException::withMessages([
+                'email_tenant' => ["El usuario {$login} ya lo usa otra cuenta. Elige otro."],
+            ]);
+        }
+
+        foreach ($mismoLogin as $desactivado) {
+            $desactivado->forceFill([
+                'email_tenant' => $desactivado->email_tenant . '_deleted_' . time(),
+            ])->save();
+        }
+
+        return $login;
     }
 
     /**

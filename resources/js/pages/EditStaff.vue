@@ -34,13 +34,22 @@
               <input
                 v-model="editMember.username"
                 type="text"
+                data-testid="staff-username"
                 class="flex-1 p-2 bg-white dark:bg-gray-700 focus:outline-none"
                 placeholder="usuario"
+                autocapitalize="none"
+                @input="editMember.username = soloUsuario(editMember.username)"
               />
               <span class="px-3 bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 flex items-center text-sm border-l dark:border-gray-600">
                 {{ tenant }}
               </span>
             </div>
+            <p v-if="loginOriginalMalFormado" class="mt-1 text-xs text-amber-600 dark:text-amber-400">
+              Su usuario actual está mal escrito ({{ loginOriginal }}). Al guardar queda como {{ soloUsuario(editMember.username) }}{{ tenant }}.
+            </p>
+            <p v-else class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+              Cambiarlo cambia con qué entra. Al entrar no importan las mayúsculas.
+            </p>
           </div>
 
           <div>
@@ -180,6 +189,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import api from '../services/api.js'
 import NotificationToast from '@/components/NotificationToast.vue'
+import { soloUsuario, loginMalFormado } from '@/utils/staffLogin'
 
 const route = useRoute()
 const router = useRouter()
@@ -198,6 +208,10 @@ const editMember = ref({
 })
 
 const tenant = ref('')
+// El usuario de acceso tal como está guardado. Antes el campo se mostraba
+// editable pero nunca se enviaba: cambiarlo no hacía nada (§ 146).
+const loginOriginal = ref('')
+const loginOriginalMalFormado = computed(() => !!loginOriginal.value && loginMalFormado(loginOriginal.value))
 const roles = ref([])
 const loading = ref(false)
 const saving = ref(false)
@@ -217,6 +231,7 @@ const loadUserData = async () => {
     if (response.data.success) {
       const data = response.data.data
       const emailTenantPrefix = (data.email_tenant || '').split('@')[0] || ''
+      loginOriginal.value = data.email_tenant || ''
 
       editMember.value = {
         username: emailTenantPrefix,
@@ -305,6 +320,18 @@ const updateUser = async () => {
 
     if (editMember.value.password && editMember.value.password.trim() !== '') {
       updateData.password = editMember.value.password
+    }
+
+    // El usuario de acceso se envía solo si el operador lo cambió o si el
+    // guardado está mal formado. Si no, un usuario con otro dominio (de antes
+    // de renombrar la empresa) perdería su acceso solo por guardar el rol.
+    const usuario = soloUsuario(editMember.value.username)
+    const usuarioOriginal = soloUsuario(loginOriginal.value)
+    if (usuario && (usuario !== usuarioOriginal || loginOriginalMalFormado.value)) {
+      updateData.email_tenant = `${usuario}${tenant.value}`
+    } else if (!usuario && usuarioOriginal) {
+      toast.value?.warning('Datos incompletos', 'El nombre de usuario no puede quedar vacío.')
+      return
     }
 
     const response = await api.staff.update(userId, updateData)

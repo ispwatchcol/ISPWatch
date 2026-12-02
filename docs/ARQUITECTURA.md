@@ -207,7 +207,8 @@ sequenceDiagram
     SPA->>API: GET /sanctum/csrf-cookie
     SPA->>API: POST /api/login
     API->>API: RateLimiter (5/min por IP+email)
-    API->>DB: users where email_tenant
+    API->>DB: users where LOWER(email_tenant) = minúsculas (§ 146)
+    API->>API: varias cuentas → la única con esa contraseña
     API->>API: hasVerifiedEmail() + Hash::check()
     API->>API: auth()->login() + session()->regenerate()
     API-->>SPA: {id, role_id, tenant_id, permissions[], role_code}
