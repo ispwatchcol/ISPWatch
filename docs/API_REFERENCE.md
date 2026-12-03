@@ -1206,6 +1206,22 @@ Los cuatro últimos forman el **árbol de fibra** por `parent_id`. Los puertos u
 | `POST` | `/api/plans/{plan}/sync-hotspot-profile` | Sincroniza el perfil HotSpot |
 | `POST` | `/api/plans/{plan}/sync-pcq-engine` | Sincroniza el motor PCQ |
 
+Las tres cargas reciben `{ "router_id": <id> }`. Si ese router usa **RADIUS (AAA)**, responden
+**422** antes de mirar credenciales y sin abrir sesión contra el CORE, porque ISPWatch no escribe
+en un router RADIUS (§ 148):
+
+```json
+{
+  "success": false,
+  "code": "router_managed_by_external_aaa",
+  "message": "El router PILOTO-AAA usa RADIUS (AAA): ISPWatch no escribe en él, así que los planes no se cargan al equipo. La velocidad del plan la aplica tu servidor RADIUS."
+}
+```
+
+En un router que **no** es RADIUS y no tiene IP, usuario o contraseña de gestión, el 422 no trae
+`code` y el mensaje sigue siendo «El router no tiene credenciales completas: … Genera el script
+VPN y conéctalo primero.».
+
 ### `POST /api/plans` — cuerpo (`StorePlanRequest`)
 
 | Campo | Reglas |

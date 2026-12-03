@@ -133,6 +133,10 @@ class PlanController extends Controller
 
         $router = Router::findOrFail($data['router_id']);
 
+        if ($refused = $this->refuseExternallyManaged($router)) {
+            return $refused;
+        }
+
         if (!$router->ip || !$router->user_rb || !$router->password_rb) {
             $missing = [];
             if (!$router->ip) $missing[] = 'IP VPN (¿VPN conectada?)';
@@ -208,6 +212,10 @@ class PlanController extends Controller
 
         $router = Router::findOrFail($data['router_id']);
 
+        if ($refused = $this->refuseExternallyManaged($router)) {
+            return $refused;
+        }
+
         if ($missing = $this->missingRouterCredentials($router)) {
             return response()->json([
                 'success' => false,
@@ -271,6 +279,10 @@ class PlanController extends Controller
 
         $router = Router::findOrFail($data['router_id']);
 
+        if ($refused = $this->refuseExternallyManaged($router)) {
+            return $refused;
+        }
+
         if ($missing = $this->missingRouterCredentials($router)) {
             return response()->json([
                 'success' => false,
@@ -311,6 +323,29 @@ class PlanController extends Controller
             'router'  => ['id' => $router->id, 'name' => $router->name, 'ip' => $router->ip, 'pcq_enabled' => (bool) $router->control_pcq],
             'result'  => $result,
         ]);
+    }
+
+    /**
+     * Un router RADIUS (AAA) no recibe planes: ISPWatch no escribe en él.
+     *
+     * Antes esta comprobación no existía y la carga caía en la de credenciales,
+     * que en un router lógico sin IP respondía «Genera el script VPN y
+     * conéctalo primero»: la instrucción opuesta al modelo, porque ese router
+     * puede no ser un equipo real (reporte de CNO, PILOTO-AAA, 2026-12-02).
+     * Va ANTES de mirar credenciales y de resolver el endpoint, así que no se
+     * abre ninguna sesión contra el CORE.
+     */
+    private function refuseExternallyManaged(Router $router): ?\Illuminate\Http\JsonResponse
+    {
+        if (!$router->usesRadius()) {
+            return null;
+        }
+
+        return response()->json([
+            'success' => false,
+            'code'    => 'router_managed_by_external_aaa',
+            'message' => "El router {$router->name} usa RADIUS (AAA): ISPWatch no escribe en él, así que los planes no se cargan al equipo. La velocidad del plan la aplica tu servidor RADIUS.",
+        ], 422);
     }
 
     /**

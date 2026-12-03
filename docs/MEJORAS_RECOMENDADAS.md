@@ -3204,6 +3204,48 @@ Lo encontró la investigación del § 146. La columna no tiene índice único ni
 Mientras tanto, que el alta de clientes agregue un sufijo numérico al autogenerar
 (`juan.perez2@…`) en vez de repetir el usuario.
 
+### 📋 P-141 · Un router RADIUS sólo ofrece planes PPPoE
+
+Decisión del § 148 (piloto `PILOTO-AAA` de CNO): en un router RADIUS el formulario del cliente
+ofrece los planes **PPPoE**, porque el backend trata RADIUS como PPPoE autenticado por el AAA
+(`provisionRadius` exige credenciales PPPoE). Un ISP cuyo AAA autentique **HotSpot** no tendría
+planes que elegir ni campos de usuario HotSpot. Hoy no hay ningún caso.
+
+**Recomendación.** Si aparece, agregar al router RADIUS un campo «qué autentica el AAA»
+(`pppoe` | `hotspot`) y que `planTypeForRouter()` y `provisionRadius()` lo lean. No antes.
+
+### 📋 P-142 · En RADIUS se exige la contraseña PPPoE, pero la API no la publica
+
+El formulario (y `provisionRadius`) exigen usuario **y contraseña** PPPoE en un router RADIUS,
+como dice el Centro de Ayuda. Pero la API partner deja `pppoe_password` fuera del contrato a
+propósito. El AAA recibe el usuario y no la contraseña, así que la contraseña vive en dos sitios
+(ISPWatch y el AAA) que nadie concilia, y el ISP la carga dos veces.
+
+**Recomendación.** Decisión de producto: o bien en RADIUS la contraseña pasa a ser opcional
+(ISPWatch sólo guarda el usuario, que es lo que publica), o bien se documenta que la de ISPWatch
+es sólo un dato de referencia. **No** publicar la contraseña por la API sin una revisión de
+seguridad.
+
+### 📋 P-143 · El campo «Failover» del router se guarda y nada lo usa
+
+`router.failover` está en el formulario de Agregar/Editar Router, con un icono de ayuda y otro
+de «recargar» que no hacen nada, y con la ayuda «Para usar esta función debes agregar las IP de
+tus servidores». En el backend sólo aparece en la validación y en `$fillable`: ningún servicio lo
+lee. Hasta el § 148, `RouterEdit.vue` decía además «servidores de **WispHub**».
+
+**Recomendación.** Quitar el campo de los dos formularios (la columna puede quedar) o
+implementar la función. No tenerlo a la vista prometiendo algo que no existe.
+
+### 📋 P-144 · «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1
+
+En la configuración de facturación del router el campo admite `0`, pero
+`OverdueSuspensionService` usa `max(1, overdue_invoices)` y el resumen «Así queda el ciclo»
+también dice 1. Es coherente, pero quien escribe 0 cree que configuró otra cosa (se vio en las
+capturas de CNO del 2026-12-02).
+
+**Recomendación.** `min="1"` en el campo y validación `min:1` en el backend, sin migración: los
+0 guardados ya se comportan como 1.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3385,6 +3427,10 @@ Mientras tanto, que el alta de clientes agregue un sufijo numérico al autogener
 | **P-138** | Borrar un modelo de inventario deja sus equipos sin modelo (`SET NULL`) y borra los saldos de un material (`CASCADE`) | El serial sigue ocupado tras «borrar»; los metros de cada técnico desaparecen sin aviso | 🟡 Media | 📋 Pendiente · `destroy()` debe rechazar un modelo con equipos, saldos o movimientos |
 | **P-139** | Un empleado desactivado sigue pudiendo iniciar sesión: `destroy()` cambia `email` pero el login busca por `email_tenant` y no mira `status` | Un ex empleado conserva el acceso con los permisos de su rol | 🔴 Alta | 📋 Pendiente · rechazar `status = false` en el login y revocar sus tokens |
 | **P-140** | `email_tenant` sin índice único: el alta de clientes autogenera usuarios repetidos y valida la unicidad distinguiendo mayúsculas | Dos cuentas con el mismo usuario; desde 1.6.1 el login las separa por contraseña | 🟡 Media | 📋 Pendiente · contar duplicados, índice único sobre `LOWER(email_tenant)` |
+| **P-141** | Un router RADIUS sólo ofrece planes PPPoE (decisión del § 148) | Un AAA que autentique HotSpot no tendría planes ni campos | 🟢 Baja | 📋 Pendiente · sólo si aparece el caso: campo «qué autentica el AAA» |
+| **P-142** | En RADIUS se exige la contraseña PPPoE, pero la API partner no la publica | La contraseña vive en ISPWatch y en el AAA sin conciliar; el ISP la carga dos veces | 🟡 Media | 📋 Decisión de producto: opcional en RADIUS o dato de referencia |
+| **P-143** | El campo «Failover» del router se guarda y nada lo usa | El formulario promete una función que no existe | 🟢 Baja | 📋 Pendiente · quitar el campo o implementarlo |
+| **P-144** | «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1 | Quien escribe 0 cree haber configurado otra cosa | 🟢 Baja | 📋 Pendiente · `min=1` en el campo y en la validación |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

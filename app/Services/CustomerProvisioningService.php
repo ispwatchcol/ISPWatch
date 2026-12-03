@@ -87,15 +87,6 @@ class CustomerProvisioningService
             ];
         }
 
-        if (!$customer->ip_user) {
-            return [
-                'customer_id' => $customerId,
-                'customer_name' => $name,
-                'success' => false,
-                'message' => 'Cliente sin IP asignada',
-            ];
-        }
-
         $router = Router::find($customer->router_id);
         $servicePlan = Plan::find($customer->service_id);
 
@@ -105,6 +96,19 @@ class CustomerProvisioningService
                 'customer_name' => $name,
                 'success' => false,
                 'message' => 'Router no encontrado',
+            ];
+        }
+
+        // En RADIUS la IP es opcional: la entrega la sesión autenticada y
+        // ISPWatch no la usa para nada técnico (así lo dice el Centro de Ayuda).
+        // Antes esta comprobación iba primero y rechazaba con «Cliente sin IP
+        // asignada» a un cliente RADIUS perfectamente aprovisionable.
+        if (!$customer->ip_user && !$router->usesRadius()) {
+            return [
+                'customer_id' => $customerId,
+                'customer_name' => $name,
+                'success' => false,
+                'message' => 'Cliente sin IP asignada',
             ];
         }
 
