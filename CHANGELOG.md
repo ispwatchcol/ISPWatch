@@ -17,6 +17,25 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.7.1] — 2026-12-03
+
+Los routers RADIUS (AAA) por fin se pueden usar para dar de alta clientes. Detalle en la
+bitácora técnica, sección 148.
+
+### Corregido
+
+- **Al crear o editar un cliente en un router RADIUS, el plan salía vacío** («No hay
+  opciones») y no se podía guardar. Ahora se ofrecen los planes **PPPoE**, se piden usuario y
+  contraseña PPPoE (con ese usuario tu servidor RADIUS autentica al cliente), la IP queda como
+  opcional y sólo aparece **Guardar**: en ese router no hay nada que cargar.
+- **«Cargar a RB» de un plan hacia un router RADIUS** pedía «generar el script VPN». Ahora esos
+  routers no aparecen como destino, y si llega una carga, la respuesta explica que ISPWatch no
+  escribe en un router RADIUS y que la velocidad la aplica tu servidor.
+- **Aprovisionar** a un cliente de un router RADIUS ya no exige IP.
+- **Editar Router** mencionaba a otra plataforma en la ayuda del campo *Failover*.
+- **Así queda el ciclo** (facturación del router) decía «Se emite el sin día configurado»
+  cuando faltaban días. Ahora cada línea dice «sin día configurado» con su propia frase.
+
 ## [1.7.0] — 2026-12-02
 
 Inventario con un filtro por columna, para encontrar un serial sin que se mezclen
