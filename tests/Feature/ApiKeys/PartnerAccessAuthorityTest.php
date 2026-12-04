@@ -221,16 +221,40 @@ class PartnerAccessAuthorityTest extends TestCase
         );
     }
 
-    #[Test]
-    public function filtra_por_modo_de_gestion(): void
+    /**
+     * `true`/`false` es la sintaxis del contrato (OpenAPI, `type: boolean`).
+     * La prueba original sólo usaba `=1`, y por eso no vio que la regla
+     * `boolean` de Laravel rechazaba con 422 justo lo documentado: lo
+     * descubrió CNO el 2026-12-04 con `?managed_by_external_aaa=true`.
+     */
+    public static function valoresDelFiltro(): array
     {
-        $piloto = $this->router($this->tenantA, 'PILOTO-AAA', radius: true);
+        return [
+            'true (contrato)'  => ['true', 'PILOTO-AAA'],
+            'false (contrato)' => ['false', 'CORE-1'],
+            '1'                => ['1', 'PILOTO-AAA'],
+            '0'                => ['0', 'CORE-1'],
+        ];
+    }
+
+    #[Test]
+    #[DataProvider('valoresDelFiltro')]
+    public function filtra_por_modo_de_gestion(string $valor, string $esperado): void
+    {
+        $this->router($this->tenantA, 'PILOTO-AAA', radius: true);
         $this->router($this->tenantA, 'CORE-1');
 
-        $this->partner('/api/v1/partner/routers?managed_by_external_aaa=1')
+        $this->partner("/api/v1/partner/routers?managed_by_external_aaa={$valor}")
             ->assertOk()
             ->assertJsonCount(1, 'data')
-            ->assertJsonPath('data.0.router_id', $piloto->id);
+            ->assertJsonPath('data.0.name', $esperado);
+    }
+
+    #[Test]
+    public function un_valor_que_no_es_booleano_sigue_siendo_422(): void
+    {
+        $this->partner('/api/v1/partner/routers?managed_by_external_aaa=si')
+            ->assertStatus(422);
     }
 
     #[Test]

@@ -931,8 +931,31 @@ class CustomerProfileController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Cliente suspendido (sin router asignado).',
+            'message' => $this->statusChangeWithoutRouterWrite($customer, 'suspendido'),
         ]);
+    }
+
+    /**
+     * Mensaje de un corte o una reconexión manual que no escribió en ningún
+     * equipo. Antes decía siempre «sin router asignado», también para el
+     * cliente de un router RADIUS —que no lleva IP porque la asigna el pool del
+     * AAA— y para el que tiene router pero no IP: las dos veces era falso, y en
+     * el caso RADIUS además sugería que algo había fallado.
+     */
+    private function statusChangeWithoutRouterWrite(CustomerProfile $customer, string $verb): string
+    {
+        $router = $customer->router_id ? Router::find($customer->router_id) : null;
+
+        if ($router?->usesRadius()) {
+            return "Cliente {$verb}. El router {$router->name} usa RADIUS (AAA): ISPWatch no escribe en él "
+                . 'y el cambio lo aplica tu servidor RADIUS.';
+        }
+
+        if ($router) {
+            return "Cliente {$verb} en ISPWatch, pero no tiene IP asignada: en el router {$router->name} no se cambió nada.";
+        }
+
+        return "Cliente {$verb} (sin router asignado).";
     }
 
     /**
@@ -994,7 +1017,7 @@ class CustomerProfileController extends Controller
 
         return response()->json([
             'success' => true,
-            'message' => 'Cliente activado (sin router asignado).',
+            'message' => $this->statusChangeWithoutRouterWrite($customer, 'activado'),
         ]);
     }
 

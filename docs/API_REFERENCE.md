@@ -387,7 +387,7 @@ Recurso base: `apiResource('customers', CustomerProfileController::class)`.
 | `POST` | `/api/customers/bulk-provision` | `activate_deactivate_clients` | Masivo **síncrono** (legado) |
 | `POST` | `/api/customers/bulk-provision-async` | `activate_deactivate_clients` | Masivo **asíncrono** (job en cola) |
 | `GET` | `/api/customers/bulk-provision-status/{jobId}` | `activate_deactivate_clients` | Progreso del masivo |
-| `POST` | `/api/customers/{id}/suspend` | `activate_deactivate_clients` | Suspende el servicio |
+| `POST` | `/api/customers/{id}/suspend` | `activate_deactivate_clients` | Suspende el servicio. En un router RADIUS no escribe en el equipo: el `message` lo dice (desde 1.7.2) |
 | `POST` | `/api/customers/{id}/activate` | `activate_deactivate_clients` | Reactiva el servicio |
 
 ### `GET /api/customers/map`
@@ -3728,7 +3728,7 @@ red de cada punto.
 | `GET` | `/api/v1/partner/customers/{id}` | `read:customers` | — |
 | `GET` | `/api/v1/partner/services` | `read:services` | `customer_id`, `router_id`, `status`, `service_status`, `updated_since`, `page` **o** `after_id`, `per_page` |
 | `GET` | `/api/v1/partner/services/{id}` | `read:services` | — |
-| `GET` | `/api/v1/partner/routers` | `read:services` | `managed_by_external_aaa`, `page` **o** `after_id`, `per_page` |
+| `GET` | `/api/v1/partner/routers` | `read:services` | `managed_by_external_aaa` (`true`/`false`; también `1`/`0` — hasta 1.7.2 sólo `1`/`0`, y `true` daba 422), `page` **o** `after_id`, `per_page` |
 | `GET` | `/api/v1/partner/routers/{id}` | `read:services` | — |
 | `GET` | `/api/v1/partner/events` | `read:events` | `since`, `limit` (máx. 500), `event_type`, `customer_id` |
 | `GET` | `/api/v1/partner/invoices` | `read:billing` | `status`, `customer_id`, `from`, `to`, `updated_since`, `page`, `per_page` |

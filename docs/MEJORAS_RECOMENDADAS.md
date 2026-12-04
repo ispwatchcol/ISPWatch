@@ -3246,6 +3246,18 @@ capturas de CNO del 2026-12-02).
 **Recomendación.** `min="1"` en el campo y validación `min:1` en el backend, sin migración: los
 0 guardados ya se comportan como 1.
 
+### 📋 P-145 · Suspender/Activar muestra un aviso verde aunque el router haya fallado
+
+`CustomerProfileController::suspend()` y `activate()` responden **200** con `success: false`
+cuando el cambio quedó en la base de datos pero el router no lo aplicó («Cliente suspendido en
+BD pero error en router: …»). `Customers.vue` no mira `success`: siempre muestra el aviso de
+éxito, con el título «Cliente suspendido» y debajo el error. El operador ve verde y no sabe que
+el cliente sigue navegando hasta que el reconciliador lo corte. Visto al revisar el corte manual
+en RADIUS (§ 149), donde no aplica: ahí `success` es siempre `true`.
+
+**Recomendación.** En `Customers.vue`, `success === false` ⇒ aviso de advertencia con el
+mensaje del servidor. No hace falta tocar el backend.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3431,6 +3443,7 @@ capturas de CNO del 2026-12-02).
 | **P-142** | En RADIUS se exige la contraseña PPPoE, pero la API partner no la publica | La contraseña vive en ISPWatch y en el AAA sin conciliar; el ISP la carga dos veces | 🟡 Media | 📋 Decisión de producto: opcional en RADIUS o dato de referencia |
 | **P-143** | El campo «Failover» del router se guarda y nada lo usa | El formulario promete una función que no existe | 🟢 Baja | 📋 Pendiente · quitar el campo o implementarlo |
 | **P-144** | «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1 | Quien escribe 0 cree haber configurado otra cosa | 🟢 Baja | 📋 Pendiente · `min=1` en el campo y en la validación |
+| **P-145** | Suspender/Activar muestra aviso verde aunque el router no haya aplicado el cambio (`success: false` ignorado en `Customers.vue`) | El operador cree que cortó y el cliente sigue navegando hasta el reconciliador | 🟡 Media | 📋 Pendiente · aviso de advertencia cuando `success === false` |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

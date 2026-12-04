@@ -514,6 +514,12 @@ El corte automático por mora deja al cliente en **Suspendido**, igual que si lo
 mano. La diferencia es que del corte por mora el sistema **lo reconecta solo cuando paga**;
 del manual, no (ver [8.2](#82-qué-pasa-automáticamente-al-guardar)).
 
+**Cliente de un router RADIUS (AAA).** Ahí ISPWatch no escribe en el equipo: al suspender o
+activar, el estado cambia en ISPWatch y **tu servidor RADIUS es el que corta o reconecta**,
+leyéndolo por la API. El mensaje de confirmación lo dice. *No facturar a este cliente* no impide
+suspender ni activar a mano: sólo lo saca del ciclo **automático** (factura, recordatorio y corte
+por mora).
+
 ### 5.5 Eliminar un cliente
 
 En la lista, icono de **eliminar**. El sistema pedirá confirmación escribiendo `ELIMINAR`.

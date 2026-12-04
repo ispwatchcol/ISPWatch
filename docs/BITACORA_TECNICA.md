@@ -12417,3 +12417,56 @@ blanco. Compilar desde Bash (`ASSET_URL= VITE_API_URL= node node_modules/vite/bi
 y comprobar que el bundle no contenga el dominio de producción.
 
 **Despliegue.** Sin migraciones. Versión 1.7.1.
+
+## 149. Filtro `managed_by_external_aaa=true` de la API partner y mensaje del corte manual en RADIUS — 2026-12-04
+
+**El reporte.** El correo de CNO que acompañaba las evidencias del § 148 traía dos cosas más:
+
+1. `GET /api/v1/partner/routers?managed_by_external_aaa=true` respondía **422**, mientras que el
+   listado sin filtro y `/routers/63` funcionaban.
+2. La pregunta de si un cliente con *No facturar a este cliente* podía suspenderse y
+   reactivarse a mano y seguir generando los eventos del feed y el cambio de `access.granted`.
+
+**Causa raíz del 422.** `PartnerRouterController::index` validaba el filtro con la regla
+`boolean` de Laravel, que compara de forma estricta contra `true, false, 0, 1, '0', '1'`. De una
+query string llega el **texto** `'true'`, que no está en la lista. El contrato OpenAPI declara el
+parámetro `type: boolean` con la descripción «`true` / `false`», y así lo serializa cualquier
+cliente generado: el servidor rechazaba justo la sintaxis documentada. La prueba
+`filtra_por_modo_de_gestion` sólo usaba `=1`, y por eso no lo vio. Es el único filtro booleano
+de la API partner.
+
+**La pregunta de *No facturar*.** Se verificó en el código, sin cambios: `exclude_from_billing`
+sólo lo leen los procesos automáticos (factura, recordatorio, corte por mora). `suspend()` y
+`activate()` no lo miran; cambian `service_status`, eso dispara `SERVICE_SUSPENDED` /
+`SERVICE_REACTIVATED`, y `PartnerAccessDecision` decide `access` sólo con `service_status` y la
+ficha habilitada. En un router RADIUS `RouterProvisioningService` no escribe en el equipo
+(`isExternallyManaged`).
+
+Lo que sí estaba mal era el **mensaje**. Un cliente RADIUS no lleva IP (la asigna el pool del
+AAA), y sin IP el controlador caía en la rama «Cliente suspendido (sin router asignado)»: falso, y
+en una prueba de integración sugería que algo había fallado. Lo mismo para un cliente con router
+clásico y sin IP.
+
+**Qué se hizo.**
+- El filtro acepta `in:true,false,1,0`; el valor se sigue leyendo con `$request->boolean()`.
+  `1`/`0` se conservan porque ya había consumidores. **El YAML del contrato no se tocó**: ya decía
+  `true`/`false`, el que estaba mal era el servidor, y el archivo forma parte del paquete
+  entregado a CNO con su manifiesto SHA-256.
+- `CustomerProfileController::statusChangeWithoutRouterWrite()`: con router RADIUS, «El router X
+  usa RADIUS (AAA): ISPWatch no escribe en él y el cambio lo aplica tu servidor RADIUS»; con router
+  clásico sin IP, «no tiene IP asignada: en el router X no se cambió nada»; sin router, el texto de
+  siempre. `Customers.vue` ya mostraba el `message` del servidor.
+
+**Pruebas.**
+- `PartnerAccessAuthorityTest::filtra_por_modo_de_gestion` pasa a tener proveedor de datos
+  (`true`, `false`, `1`, `0`), más `un_valor_que_no_es_booleano_sigue_siendo_422`.
+- `tests/Feature/Router/RadiusManualSuspensionTest.php` (2): de punta a punta, un cliente de
+  PILOTO-AAA sin IP y con *No facturar*: el botón suspende, el feed tiene `SERVICE_SUSPENDED`,
+  `/customers/{id}` da `granted: false, reason: suspended`; al activar, `SERVICE_REACTIVATED` y
+  `granted: true`; *No facturar* intacto; ningún intento de resolver el endpoint del router. Y el
+  mensaje del router clásico sin IP.
+- Contra el código anterior fallan las 4 que deben fallar (`true`, `false` y los dos mensajes).
+
+**Visto y no corregido.** `Customers.vue` muestra aviso verde aunque la respuesta traiga
+`success: false` (router clásico que no aplicó el corte): P-145.
+
