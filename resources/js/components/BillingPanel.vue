@@ -140,30 +140,46 @@
           <ul class="space-y-2 text-sm text-gray-700 dark:text-gray-300">
             <li class="flex gap-2">
               <span class="mt-1.5 h-2.5 w-2.5 rounded-full bg-blue-500 shrink-0"></span>
-              <span>
+              <!-- Sin día configurado cada línea dice eso, en vez de pegar «el»
+                   delante («Se emite el sin día configurado», visto por CNO). -->
+              <span v-if="ciclo.emision">
                 <strong>Se emite</strong> el {{ ciclo.emision }} y la factura cubre el periodo
                 <strong>{{ ciclo.periodo }}</strong>.
+              </span>
+              <span v-else>
+                <strong>Emisión</strong>: sin día configurado, así que no se emiten facturas automáticas.
               </span>
             </li>
             <li v-if="billing.payment_reminder_enabled" class="flex gap-2">
               <span class="mt-1.5 h-2.5 w-2.5 rounded-full bg-amber-500 shrink-0"></span>
-              <span>
+              <span v-if="ciclo.recordatorio">
                 <strong>Recordatorio</strong> el {{ ciclo.recordatorio }}.
+              </span>
+              <span v-else>
+                <strong>Recordatorio</strong>: sin día configurado.
               </span>
             </li>
             <li class="flex gap-2">
               <span class="mt-1.5 h-2.5 w-2.5 rounded-full bg-indigo-500 shrink-0"></span>
-              <span>
+              <span v-if="ciclo.vencimiento">
                 <strong>Vence</strong> el {{ ciclo.vencimiento }}. Desde el día siguiente esa factura
                 cuenta como vencida, pero el servicio sigue activo.
+              </span>
+              <span v-else>
+                <strong>Vencimiento</strong>: sin día límite de pago configurado.
               </span>
             </li>
             <li class="flex gap-2">
               <span class="mt-1.5 h-2.5 w-2.5 rounded-full bg-red-500 shrink-0"></span>
-              <span>
+              <span v-if="ciclo.corte">
                 <strong>Corte</strong> {{ ciclo.corte }}: se suspende a quien acumule
                 {{ ciclo.umbral }} factura{{ ciclo.umbral === 1 ? '' : 's' }} vencida{{ ciclo.umbral === 1 ? '' : 's' }}.
                 {{ ciclo.corteExplicacion }}
+              </span>
+              <span v-else>
+                <strong>Corte</strong>: sin día configurado, así que el corte automático está apagado. Cuando lo
+                configures, se suspende a quien acumule {{ ciclo.umbral }}
+                factura{{ ciclo.umbral === 1 ? '' : 's' }} vencida{{ ciclo.umbral === 1 ? '' : 's' }}.
               </span>
             </li>
             <li class="flex gap-2">
@@ -517,7 +533,8 @@ const ciclo = computed(() => {
   const periodo = `1 al ${lastDayOf(pYear, pMonth)} de ${MESES[pMonth]}`
 
   // Vencimiento: si el día ya pasó respecto de la emisión, se corre al mes siguiente.
-  let vencimiento = '—'
+  // null = sin día configurado; la plantilla lo dice con su propia frase.
+  let vencimiento = null
   if (c.vence !== null) {
     const emitido = c.emision !== null ? clampDay(c.emision, year, month) : 1
     const vence = clampDay(c.vence, year, month)
@@ -545,15 +562,16 @@ const ciclo = computed(() => {
     umbral: c.umbral,
     corteExplicacion,
     tope,
+    // null = sin día configurado (la plantilla tiene una frase para ese caso).
     emision: c.emision !== null
       ? `${fmtDate(year, month, c.emision)} a las ${fmtTime(props.billing?.create_invoice_time)}`
-      : 'sin día configurado (no se emiten facturas automáticas)',
+      : null,
     recordatorio: c.recordatorio !== null
       ? `${fmtDate(year, month, c.recordatorio)} a las ${fmtTime(props.billing?.remember_time)}`
-      : 'sin día configurado',
+      : null,
     corte: c.corte !== null
       ? `desde el ${fmtDate(year, month, c.corte)}, ${fmtTime(props.billing?.cut_time)}`
-      : 'sin día configurado (corte automático apagado)'
+      : null
   }
 })
 

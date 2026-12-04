@@ -12335,3 +12335,85 @@ serial + Dónde está, «Limpiar columnas», MAC con y sin `:`, Dispositivo + Pr
 precisión frente a la barra general y «Limpiar filtros», y 390 px plegado sin desborde.
 
 **Despliegue.** Solo frontend; sin migraciones.
+
+## 148. Router RADIUS: el alta ofrece planes PPPoE y «Cargar a RB» deja de pedir una VPN — 2026-12-03
+
+**El reporte.** CNO (tenant 19) armó el piloto `PILOTO-AAA` (router 63: RADIUS activo, sin IP,
+sin credenciales, sin rangos ni días de facturación, como se acordó el 2026-11-23) y mandó un PDF
+con diez capturas. Dos fallos:
+
+1. **Al crear el cliente, «Plan de Servicio» decía «No hay opciones».**
+2. **«Carga masiva a RB» del plan PPPoE `PILOTO-AAA-5M`** respondía «El router no tiene
+   credenciales completas: IP VPN (¿VPN conectada?). Genera el script VPN y conéctalo primero».
+
+**Causa raíz.**
+
+- `CustomerAdd.vue` y `CustomerEdit.vue` tenían cada uno su copia del mapa método de control →
+  tipo de plan (`pppoe`/`hotspot`/`pcq`/`queue`). **Ninguno conocía `radius`**: en un router RADIUS
+  devolvían `[]`. El modo RADIUS se agregó en la fase 1 (2026-08-14) del lado del backend y del
+  formulario del router, pero estas dos pantallas nunca se tocaron.
+- Detrás había dos bloqueos más que CNO todavía no había visto: la sección de **credenciales
+  PPPoE** sólo salía con `router.pppoe`, y `pppoeMismatch` (plan PPPoE en router sin Control
+  PPPOE) **deshabilitaba los dos botones de guardar**. Aun arreglando la lista, el cliente no se
+  podía guardar; y si se hubiera guardado, habría quedado sin el usuario PPPoE con el que el AAA lo
+  autentica (`CustomerProvisioningService::provisionRadius` ya lo exigía, y el Centro de Ayuda
+  también).
+- `PlanController::syncPppoeProfile/syncHotspotProfile/syncPcqEngine` no miraban `usesRadius()`:
+  caían en la comprobación de credenciales. No se escribía nada (bien), pero el mensaje pedía
+  montar una VPN hacia un equipo que puede no existir, que es lo contrario del modelo.
+- `CustomerProvisioningService::provisionOne` rechazaba «Cliente sin IP asignada» **antes** de
+  mirar el modo del router, aunque en RADIUS la IP es opcional.
+
+**Qué se hizo.**
+
+- `resources/js/utils/routerControlMode.js`: **una sola regla** para las dos pantallas
+  (`isRadiusRouter`, `planTypeForRouter`, `routerNeedsPppoeCredentials`). RADIUS va primero,
+  igual que en `resolveControlMode`, y se resuelve a planes **PPPoE**.
+- En un router RADIUS, Alta y Edición de cliente: planes PPPoE; credenciales PPPoE obligatorias
+  con un texto propio («lo gestiona tu servidor RADIUS: ISPWatch no escribe nada en el equipo»);
+  sin «IP local del secret»; IP marcada como opcional y sin el aviso de rangos IP; **sin el botón
+  «Guardar y cargar a RB»**, y `handleSubmit` fuerza `push_to_router = false` (también con Enter).
+  No se pierde nada: el job de aprovisionamiento en RADIUS no toca la red y no deja estado en el
+  cliente.
+- `PlanController::refuseExternallyManaged()`: las tres cargas responden **422** con
+  `code: router_managed_by_external_aaa` y un mensaje que dice por qué, **antes** de mirar
+  credenciales o resolver el endpoint (no se abre sesión contra el CORE). Vale también para un
+  router RADIUS que sí tenga VPN y credenciales.
+- `PlanList.vue`: los routers RADIUS salen de la lista de destino de los dos modales, con una
+  línea que los nombra y explica por qué no aparecen.
+- `provisionOne`: la IP sólo se exige fuera de RADIUS.
+- De paso, dos textos que se vieron en las mismas capturas: `RouterEdit.vue` decía «las IP de los
+  servidores de **WispHub**» (`RouterAdd.vue` ya estaba corregido) y el resumen «Así queda el
+  ciclo» de `BillingPanel.vue` armaba «Se emite **el sin día configurado**»; ahora cada línea
+  tiene su frase para el caso sin día.
+
+**Decisión: RADIUS ⇒ planes PPPoE, no «todos los planes».** El backend ya trata RADIUS como
+PPPoE autenticado por el AAA (`provisionRadius` valida credenciales PPPoE y el Access-Request
+trae el `pppoe_username`), y es el caso de CNO. Un AAA que autentique HotSpot quedaría sin planes:
+anotado como P-141.
+
+**Lo que NO se hizo.**
+- **No se publica la contraseña PPPoE por la API partner** (está fuera del contrato a propósito).
+  El formulario la sigue exigiendo en RADIUS porque así lo dicen el backend y el Centro de Ayuda;
+  si el AAA lleva su propia contraseña, el ISP la carga en los dos lados (P-142).
+- **No se tocó el ciclo de facturación de PILOTO-AAA.** Sin tipo de corte ni días, el piloto no
+  puede probar mora → corte → pago → reconexión. Es configuración del ISP, no código.
+
+**Pruebas.**
+- `tests/Feature/Router/RadiusRouterPlanSyncTest.php` (5): las tres cargas se rechazan en RADIUS
+  sin pedir VPN y sin tocar la red (mocks con `shouldNotReceive`), también con credenciales; un
+  router clásico sin credenciales sigue pidiendo la VPN.
+- `RadiusControlModeTest`: +2 (RADIUS sin IP se aprovisiona; fuera de RADIUS la IP sigue siendo
+  obligatoria). Contra el código anterior fallan las 5 nuevas que deben fallar.
+- `tests/Browser/radius-alta-cliente.mjs` (7 pasos, autocontenido, siembra que reproduce el piloto):
+  router clásico sin cambios; PILOTO-AAA con plan PPPoE y sin plan Queue, credenciales, sin
+  avisos ni «cargar a RB»; el cliente se guarda con router, plan y usuario PPPoE y sin IP; Editar
+  lo abre igual; el modal de Planes no ofrece PILOTO-AAA; Editar Router sin «WispHub» y con el
+  ciclo bien redactado.
+
+**Tropiezo al probar.** En PowerShell 5.1, `$env:ASSET_URL=''` **borra** la variable en vez de
+dejarla vacía, así que Vite tomó las URL de producción del `.env` y el recorrido vio una página en
+blanco. Compilar desde Bash (`ASSET_URL= VITE_API_URL= node node_modules/vite/bin/vite.js build`)
+y comprobar que el bundle no contenga el dominio de producción.
+
+**Despliegue.** Sin migraciones. Versión 1.7.1.

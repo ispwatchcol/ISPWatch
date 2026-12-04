@@ -129,6 +129,45 @@ class RadiusControlModeTest extends TestCase
     }
 
     #[Test]
+    public function aprovisionar_en_radius_no_exige_ip(): void
+    {
+        // El Centro de Ayuda dice que en RADIUS la IP es opcional; antes
+        // provisionOne rechazaba con «Cliente sin IP asignada» antes de mirar
+        // el modo del router (reporte de CNO, PILOTO-AAA, 2026-12-02).
+        $tenant   = Tenant::factory()->create();
+        $router   = $this->radiusRouter($tenant);
+        $customer = $this->customerOn($tenant, $router, ['ip_user' => null]);
+
+        $result = app(CustomerProvisioningService::class)
+            ->provisionOne($customer->user_id, $tenant->id);
+
+        $this->assertTrue($result['success'], $result['message'] ?? '');
+        $this->assertSame(CustomerProvisioningService::MODE_RADIUS, $result['mode']);
+    }
+
+    #[Test]
+    public function fuera_de_radius_la_ip_sigue_siendo_obligatoria(): void
+    {
+        $tenant = Tenant::factory()->create();
+        $router = Router::create([
+            'name'        => 'RB clásico',
+            'tenant_id'   => $tenant->id,
+            'status'      => 'active',
+            'pppoe'       => true,
+            'ip'          => '10.10.10.9',
+            'user_rb'     => 'admin',
+            'password_rb' => 'secreta',
+        ]);
+        $customer = $this->customerOn($tenant, $router, ['ip_user' => null]);
+
+        $result = app(CustomerProvisioningService::class)
+            ->provisionOne($customer->user_id, $tenant->id);
+
+        $this->assertFalse($result['success']);
+        $this->assertSame('Cliente sin IP asignada', $result['message']);
+    }
+
+    #[Test]
     public function guardar_un_router_con_radius_apaga_los_demas_modos(): void
     {
         $tenant = Tenant::factory()->create();

@@ -237,6 +237,12 @@ También puedes marcar la ubicación en el mapa para que aparezca en **Mapa de u
 > La misma IP sí puede repetirse en **otro** router. Si te da error, revisa que no la
 > tenga ya otro cliente de ese equipo.
 
+> **Qué planes aparecen.** La lista de planes depende del **método de control del router**
+> elegido: un router PPPoE muestra los planes PPPoE; uno HotSpot, los HotSpot; uno PCQ, los
+> PCQ; uno Simple Queue, los Queue. Un router **RADIUS (AAA)** muestra los planes **PPPoE**,
+> porque el servidor RADIUS autentica sesiones PPPoE. Si la lista sale vacía, el aviso
+> debajo del campo dice qué tipo de plan hace falta crear en **Planes**.
+
 **Bloque 4 — Primera factura**
 
 Aquí decides qué se le cobra al cliente que entra a mitad de mes:
@@ -262,7 +268,9 @@ el plan tampoco lo define, lo del router.
 
 Según cómo esté configurado el router, te pedirá:
 usuario y contraseña **PPPoE**, o usuario y contraseña **HotSpot**, o la **dirección MAC**.
-Si no aplica, el bloque no aparece.
+Si no aplica, el bloque no aparece. Un router **RADIUS (AAA)** pide usuario y contraseña
+**PPPoE** (con ese usuario tu servidor autentica al cliente) y no pide la *IP local del
+secret*, porque en ese router no se crea ningún secret.
 
 **Bloque 6 — Opciones**
 
@@ -297,6 +305,9 @@ Tienes dos botones:
 | **Guardar** | Registra al cliente **sólo en el sistema**. No toca el router |
 | **Guardar y cargar a la RB** | Registra al cliente **y lo configura en el equipo de red** |
 
+En un router **RADIUS (AAA)** sólo aparece **Guardar**: ISPWatch no escribe en ese equipo, así
+que no hay nada que cargar. Pulsar Enter en el formulario también guarda sin cargar.
+
 **Cómo funciona "Guardar y cargar a la RB".** El cliente se guarda **de inmediato** y la carga
 al equipo se hace **en segundo plano**. No tienes que esperar con la pantalla abierta ni te va
 a salir un "tiempo de espera agotado": son dos cosas separadas. La parte del router tarda
@@ -310,7 +321,8 @@ alrededor de medio minuto por cliente.
 
 Si la carga en segundo plano falla (o el router la tenía apagada), entra a la ficha del cliente
 y usa el botón de **aprovisionar**. Ese botón exige que el cliente tenga **router**, **plan** e
-**IP** asignados; si le falta alguno te lo dice y no hace nada.
+**IP** asignados (en un router RADIUS la IP no hace falta); si le falta alguno te lo dice y no
+hace nada.
 
 #### Qué significa cada aviso de «no se pudo cargar al router»
 
@@ -1629,6 +1641,12 @@ Aquí eliges **cómo controla el router a los clientes**. Sólo puede haber **un
 > es opcional: en este modo ISPWatch no la usa. La configuración del servidor (secreto compartido, puertos, perfiles) se
 > hace **en ese servidor**, no en ISPWatch: aquí sólo marcas que el router lo usa, para
 > que el sistema deje de escribirle configuración por su cuenta.
+>
+> **Planes en un router RADIUS.** Al crear o editar un cliente de ese router se ofrecen los
+> planes **PPPoE**. El plan **no se carga a ningún equipo**: su velocidad la aplica tu
+> servidor RADIUS (si se conecta por la API pública, la lee en cada servicio). Por eso, en
+> **Planes → Cargar a RB**, los routers RADIUS no aparecen como destino, y el formulario
+> del cliente sólo ofrece **Guardar**.
 
 **ISPWatch no responde las consultas RADIUS.** Quien autentica es tu servidor; ISPWatch
 se queda con la parte comercial. En un router con este método:

@@ -391,7 +391,11 @@
                         <option v-for="ip in g.ips" :key="ip" :value="ip">{{ ip }}</option>
                     </optgroup>
                 </select>
-                <p class="hint">
+                <p v-if="radiusRouter" class="hint">
+                    <strong>Opcional</strong> en un router RADIUS: ISPWatch la guarda como dato
+                    administrativo. Si la cargas, no se puede repetir dentro de este router.
+                </p>
+                <p v-else class="hint">
                     IP que se le asigna al abonado. No confundir con la <strong>IP local</strong>
                     del PPPoE (esa va en la sección de credenciales).
                 </p>
@@ -554,7 +558,7 @@
             </div>
 
             <!-- IP RANGE ANALYZER -->
-            <div v-if="freeIpsLoaded && parsedRanges.length === 0 && form.router_id" class="mt-4 flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg px-3 py-2">
+            <div v-if="freeIpsLoaded && parsedRanges.length === 0 && form.router_id && !radiusRouter" class="mt-4 flex items-center gap-2 text-xs text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-900/20 border border-amber-200 dark:border-amber-700 rounded-lg px-3 py-2">
               <svg class="w-4 h-4 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
               El router seleccionado no tiene rangos IP configurados. Agrégalos en <strong class="mx-1">Editar Router → Rangos IP</strong> para usar el analizador.
             </div>
@@ -683,16 +687,23 @@
             </div>
             </div>
 
-            <!-- Sección: Credenciales PPPoE (obligatorio cuando el router tiene Control PPPOE activo) -->
+            <!-- Sección: Credenciales PPPoE (obligatorio cuando el router tiene Control
+                 PPPOE activo o es RADIUS: el AAA autentica la sesión PPPoE con ellas) -->
             <div v-if="showPppoeSection" class="mb-8">
             <h3 class="text-lg font-semibold text-gray-900 dark:text-white mb-1 flex items-center gap-2">
                 <div class="w-8 h-8 bg-indigo-100 dark:bg-indigo-900/30 rounded-lg flex items-center justify-center">
                     <v-icon name="bi-broadcast-pin" class="text-indigo-600 dark:text-indigo-400 w-4 h-4" />
                 </div>
                 Credenciales PPPoE
-                <span class="text-sm font-normal text-indigo-600 dark:text-indigo-400 ml-1">(requerido — el router usa Control PPPOE)</span>
+                <span class="text-sm font-normal text-indigo-600 dark:text-indigo-400 ml-1">
+                    {{ radiusRouter ? '(requerido — el router usa RADIUS)' : '(requerido — el router usa Control PPPOE)' }}
+                </span>
             </h3>
-            <p class="text-xs text-gray-500 dark:text-gray-400 mb-4 ml-10">
+            <p v-if="radiusRouter" class="text-xs text-gray-500 dark:text-gray-400 mb-4 ml-10">
+                <strong>{{ selectedRouter?.name }}</strong> lo gestiona tu servidor RADIUS: ISPWatch no escribe
+                nada en el equipo. El usuario PPPoE es con el que tu servidor autentica al cliente.
+            </p>
+            <p v-else class="text-xs text-gray-500 dark:text-gray-400 mb-4 ml-10">
                 El secret PPPoE se creará / actualizará automáticamente en <strong>{{ selectedRouter?.name }}</strong> al guardar.
             </p>
 
@@ -715,7 +726,8 @@
                 <p v-if="pppoePassError" class="mt-1 text-xs text-red-500">{{ pppoePassError }}</p>
                 </div>
 
-                <div class="md:col-span-2">
+                <!-- Sin secret en el router (RADIUS) no hay local-address que fijar. -->
+                <div v-if="!radiusRouter" class="md:col-span-2">
                 <label class="label">IP local del secret PPPoE <span class="text-gray-400 font-normal text-xs">(opcional)</span></label>
                 <input v-model="form.pppoe_local_address" type="text" class="input"
                     placeholder="Ej: 10.0.0.1" />
@@ -811,7 +823,8 @@
                 <v-icon v-else name="md-save" class="w-5 h-5" />
                 {{ loading && loadingMode === 'db' ? 'Guardando...' : 'Guardar' }}
             </button>
-            <button type="submit" :disabled="loading || pppoeMismatch"
+            <!-- En un router RADIUS no hay RB que cargar: sólo «Guardar». -->
+            <button v-if="!radiusRouter" type="submit" :disabled="loading || pppoeMismatch"
                 class="flex-1 py-3 px-6 bg-gradient-to-r from-blue-600 to-blue-700
                        hover:from-blue-700 hover:to-blue-800 text-white rounded-xl
                        transition-all font-medium shadow-lg hover:shadow-xl
@@ -873,6 +886,7 @@ import CustomerTickets from '@/components/customer/CustomerTickets.vue'
 import CustomerEquipment from '@/components/customer/CustomerEquipment.vue'
 import DatePicker from '@/components/DatePicker.vue'
 import { useProvisionPolling } from '@/composables/useProvisionPolling'
+import { isRadiusRouter, planTypeForRouter, routerNeedsPppoeCredentials } from '@/utils/routerControlMode'
 
 const router = useRouter()
 const route  = useRoute()
@@ -1109,14 +1123,12 @@ watch(() => form.value.router_id, (id) => { if (id) loadFreeIps(id) })
 const selectedPlan   = computed(() => plans.value.find(p => p.id === form.value.service_id))
 const selectedRouter = computed(() => routers.value.find(r => r.id === form.value.router_id))
 
+// Router RADIUS (AAA): ISPWatch no escribe en el equipo. Planes PPPoE,
+// credenciales PPPoE obligatorias, IP opcional y sin «cargar a RB».
+const radiusRouter = computed(() => isRadiusRouter(selectedRouter.value))
+
 const filteredPlans = computed(() => {
-    const r = selectedRouter.value
-    if (!r) return []
-    let code = null
-    if (r.pppoe)             code = 'pppoe'
-    else if (r.hotspot)      code = 'hotspot'
-    else if (r.control_pcq)  code = 'pcq'
-    else if (r.simple_queue) code = 'queue'
+    const code = planTypeForRouter(selectedRouter.value)
     if (!code) return []
     return plans.value.filter(p => (p.type_plan?.code ?? '') === code)
 })
@@ -1129,7 +1141,9 @@ const planPlaceholder = computed(() =>
 const planHint = computed(() => {
     if (!form.value.router_id) return 'Elegí un router para ver sus planes disponibles.'
     if (filteredPlans.value.length === 0) {
-        return 'Este router no tiene planes compatibles con su modo de control.'
+        return radiusRouter.value
+            ? 'Este router es RADIUS (AAA) y usa planes PPPoE: todavía no hay ninguno. Créalo en Planes → PPPoE.'
+            : 'Este router no tiene planes compatibles con su modo de control.'
     }
     return ''
 })
@@ -1182,7 +1196,8 @@ const isPppoePlan = computed(() => {
 })
 
 // PPPoE section is shown (and mandatory) when the router has Control PPPOE active
-const showPppoeSection = computed(() => !!selectedRouter.value?.pppoe)
+// or is RADIUS: the AAA authenticates the PPPoE session with these credentials.
+const showPppoeSection = computed(() => routerNeedsPppoeCredentials(selectedRouter.value))
 
 // HotSpot / DHCP sections mirror the PPPoE one, driven by the router control mode
 const showHotspotSection = computed(() => !!selectedRouter.value?.hotspot)
@@ -1196,9 +1211,10 @@ watch(showHotspotSection, (visible) => {
     }
 })
 
-// Mismatch: PPPoE plan selected but router doesn't support PPPoE
+// Mismatch: PPPoE plan selected but router doesn't support PPPoE (a RADIUS
+// router does: its AAA authenticates PPPoE sessions).
 const pppoeMismatch = computed(() =>
-    isPppoePlan.value && !!selectedRouter.value && !selectedRouter.value.pppoe
+    isPppoePlan.value && !!selectedRouter.value && !routerNeedsPppoeCredentials(selectedRouter.value)
 )
 
 // Sync create_pppoe_secret flag with router PPPoE state
@@ -1284,7 +1300,7 @@ const loadCustomer = async () => {
 watch([() => form.value.router_id, routers], () => {
     if (selectedRouter.value) {
         form.value.create_pppoe_secret = !!selectedRouter.value.pppoe
-        if (selectedRouter.value.pppoe && !form.value.pppoe_username) {
+        if (routerNeedsPppoeCredentials(selectedRouter.value) && !form.value.pppoe_username) {
             const n = form.value.name.toLowerCase().replace(/\s+/g, '')
             const l = form.value.last_name.toLowerCase().replace(/\s+/g, '')
             if (n && l) form.value.pppoe_username = `${n}.${l}`
@@ -1299,6 +1315,10 @@ const handleSubmit = async (pushToRouter = true) => {
     pppoeUserError.value = ''
     pppoePassError.value = ''
     provisionPolling.reset()
+
+    // En un router RADIUS no hay nada que cargar: el botón «Guardar y cargar a
+    // RB» no se muestra y Enter en el formulario también guarda sólo en BD.
+    if (radiusRouter.value) pushToRouter = false
 
     // Hard block: router asignado pero sin plan. El plan se filtra por el modo de
     // control del router y un watcher lo limpia al cambiar de router, así que es

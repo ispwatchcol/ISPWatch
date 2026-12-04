@@ -544,6 +544,10 @@
             <p v-if="bulkSyncRouter" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
               Los perfiles se cargarán en <strong>{{ bulkSyncRouter.name }}</strong> ({{ bulkSyncRouter.ip }}).
             </p>
+            <p v-if="radiusRouters.length" class="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+              No aparecen {{ radiusRouters.map(rb => rb.name).join(', ') }}: usan RADIUS (AAA), ISPWatch no
+              escribe en ellos y la velocidad del plan la aplica tu servidor RADIUS.
+            </p>
           </div>
 
           <!-- Plan checklist (only before upload starts) -->
@@ -736,6 +740,11 @@
           <div v-if="!loadingSyncRouters && availableRouters.length === 0" class="bg-yellow-50 dark:bg-yellow-900/20 border border-yellow-200 dark:border-yellow-800 rounded-lg p-4 text-sm text-yellow-700 dark:text-yellow-300">
             No se encontraron routers disponibles para cargar el perfil.
           </div>
+
+          <p v-if="!loadingSyncRouters && radiusRouters.length" class="text-xs text-gray-500 dark:text-gray-400">
+            No aparecen {{ radiusRouters.map(rb => rb.name).join(', ') }}: usan RADIUS (AAA), ISPWatch no
+            escribe en ellos y la velocidad del plan la aplica tu servidor RADIUS.
+          </p>
         </div>
 
         <div class="flex justify-end gap-3 mt-6 pt-4 border-t border-gray-200 dark:border-gray-700">
@@ -981,8 +990,13 @@ const selectAll = computed({
   }
 })
 
+// Un router RADIUS (AAA) no recibe planes: ISPWatch no escribe en él y la
+// velocidad la aplica el servidor RADIUS. No se ofrece como destino de carga
+// (antes aparecía y fallaba con «genera el script VPN», reporte de CNO).
+const radiusRouters = computed(() => routers.value.filter(rb => rb.radius))
+
 const availableRouters = computed(() => {
-  return [...routers.value].sort((a, b) => {
+  return routers.value.filter(rb => !rb.radius).sort((a, b) => {
     if (!!a.pppoe !== !!b.pppoe) {
       return a.pppoe ? -1 : 1
     }
@@ -1101,6 +1115,7 @@ const loadRouters = async () => {
       name: routerData.name,
       ip: routerData.ip,
       pppoe: !!routerData.pppoe,
+      radius: !!routerData.radius,
       status: routerData.status,
     }))
   } catch (error) {
