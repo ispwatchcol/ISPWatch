@@ -17,6 +17,20 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.7.2] — 2026-12-04
+
+Dos correcciones para quien integra un servidor RADIUS (AAA). Detalle en la bitácora técnica,
+sección 149.
+
+### Corregido
+
+- **API para integradores: `GET /routers?managed_by_external_aaa=true` respondía 422.** El
+  contrato publicado documenta `true` / `false`, pero el servidor sólo aceptaba `1` / `0`. Ahora
+  acepta las dos formas.
+- **Suspender o activar a mano un cliente de un router RADIUS** decía «sin router asignado»,
+  como si algo hubiera fallado. Ahora dice que el cambio lo aplica tu servidor RADIUS. Y a un
+  cliente con router pero sin IP le dice eso mismo, en vez de que no tiene router.
+
 ## [1.7.1] — 2026-12-03
 
 Los routers RADIUS (AAA) por fin se pueden usar para dar de alta clientes. Detalle en la
