@@ -38,7 +38,12 @@ class PartnerRouterController extends PartnerController
             'page'                    => 'sometimes|integer|min:1',
             'per_page'                => 'sometimes|integer|min:1|max:' . self::MAX_PER_PAGE,
             'after_id'                => 'sometimes|integer|min:0|prohibits:page',
-            'managed_by_external_aaa' => 'sometimes|boolean',
+            // `true`/`false` es lo que publica el contrato (OpenAPI, `type:
+            // boolean`) y lo que manda cualquier cliente generado desde él.
+            // La regla `boolean` de Laravel sólo acepta 1/0 en una URL, así
+            // que rechazaba con 422 justo la sintaxis documentada (reporte de
+            // CNO, 2026-12-04). 1/0 se conservan: ya había consumidores.
+            'managed_by_external_aaa' => 'sometimes|in:true,false,1,0',
         ]);
 
         $query = $this->baseQuery($this->tenantId($request));
