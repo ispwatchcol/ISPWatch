@@ -133,12 +133,12 @@ trait DetectsSshExecFailures
 
         // A timeout used to be pinned on overlay-IP drift ("lo más probable").
         // RouterEndpointResolver now corrects drift on its own before dialling,
-        // so for an L2TP router that is no longer the likely cause. What remains
-        // is a silent DROP on the client's input chain: Tocaima (2026-12-07)
-        // still had the `ISPWatch-CORE-MGMT` accept rule from the WireGuard
-        // script (172.18.x) after going back to L2TP (172.16.x), so every packet
-        // from the CORE fell to the router's own drop rule. Same comment in both
-        // scripts, so applying one deletes the other's rule.
+        // so for an L2TP router that is no longer the likely cause. The usual
+        // one left is a silent DROP on the client's input chain, and the scripts
+        // make it easy to get there: L2TP and WireGuard write their accept rule
+        // under the same comment, `ISPWatch-CORE-MGMT`, so applying one deletes
+        // the other's (P-148). This is an order of checks, not a diagnosis:
+        // RouterOS doesn't say why a connect timed out.
         $cause = $timedOut
             ? 'Nadie respondió en esa dirección: la conexión TCP expiró, y RouterOS no distingue un paquete '
                 . 'perdido de uno descartado. Revisa en este orden: '

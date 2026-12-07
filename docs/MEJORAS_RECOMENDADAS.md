@@ -3310,9 +3310,10 @@ Cada uno pone la red de **su** túnel: L2TP `172.16.<tenant>.0/24`, WireGuard `1
 Aplicar uno borra la regla del otro. Lo mismo con el *watchdog* `ISPWatch-VPN-Watchdog`: el de
 WireGuard vigila `172.18.<tenant>.1` y reinicia una interfaz WireGuard.
 
-En Tocaima (§ 152) el de WireGuard se aplicó en julio. Cuando el router volvió a L2TP, la regla
-seguía aceptando solo `172.18.16.0/24`, el CORE llegaba desde `172.16.16.1` y el *drop* del propio
-router lo descartaba: túnel arriba, cortes y reconexiones en *timeout*.
+Se encontró revisando Tocaima (§ 152), aunque allí la causa resultó otra (el router rechazaba la
+clave). El mecanismo es este: si un router tuvo el script de WireGuard y vuelve a L2TP, la regla
+sigue aceptando solo `172.18.<tenant>.0/24`, el CORE llega desde `172.16.<tenant>.1` y el *drop* del
+propio router lo descarta: túnel arriba, cortes y reconexiones en *timeout*.
 
 Con WireGuard apagado (§ 150) ISPWatch solo genera el de L2TP, y re-aplicarlo deja la regla bien.
 El riesgo es para **cualquier router que haya tenido el script de WireGuard**: queda sin gestión
@@ -3510,7 +3511,7 @@ lea las reglas `ISPWatch-CORE-MGMT` del router y avise si ninguna cubre la red d
 | **P-145** | Suspender/Activar muestra aviso verde aunque el router no haya aplicado el cambio (`success: false` ignorado en `Customers.vue`) | El operador cree que cortó y el cliente sigue navegando hasta el reconciliador | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 152): aviso amarillo con el motivo real del router |
 | **P-146** | WireGuard apagado (§ 150) con tres huecos sin cerrar: «Verificar VPN» solo mira L2TP, el transporte no se ve en pantalla, objetos `ISPWatch-WG` en el CORE | Si alguien lo reenciende, se repite lo de Tocaima | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 151): verificación por transporte, transporte en la ficha y `vpn:wireguard-residue` |
 | **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | ✅ Resuelta 2026-12-07 (§ 151): no afirma el reset y revisa primero la dirección |
-| **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (Tocaima, § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
+| **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

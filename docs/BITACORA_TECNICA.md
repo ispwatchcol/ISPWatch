@@ -12623,15 +12623,21 @@ from suspended list»*. Ese texto es el de una **reconexión**, no de un corte. 
    más nueva es la de la reconexión fallida anterior. De ahí el «Failed to remove IP» al suspender.
 3. **Verde con `success: false`** (P-145): `Customers.vue` no miraba `success`.
 
-**Causa en el router (la más probable; confirmarla es una lectura en WinBox).** Los scripts de L2TP
-y de WireGuard crean la regla de entrada que deja pasar al CORE con **el mismo comentario**,
-`ISPWatch-CORE-MGMT`, y cada uno empieza con `remove [find comment="ISPWatch-CORE-MGMT"]`. En julio
-se aplicó en Tocaima el de WireGuard: borró las reglas de L2TP (`src-address=172.16.16.0/24`) y dejó
-las suyas (`172.18.16.0/24`). Al volver a L2TP, el CORE llega desde `172.16.16.1`, ninguna regla lo
-acepta y cae en el *drop* del propio router: el túnel figura arriba (lo levanta el router hacia el
-CORE) y toda gestión en sentido contrario expira. El script de WireGuard también reemplazó el
-*watchdog* `ISPWatch-VPN-Watchdog`, que ahora vigila `172.18.16.1` y reinicia una interfaz WireGuard.
-Queda anotado como P-148.
+**Causa en el router: el router rechaza la clave.** Verificado el mismo día con
+`router:probe-overlay 45` y `router:diagnose-wan 45` contra producción (solo lectura):
+- El túnel está bien: Tocaima contesta en `172.16.16.248` (ping desde el CORE, `ttl=1`), con ruta y
+  sesión L2TP.
+- El SSH llega al login y ahí se cae: `failure: authentication failure (/system/ssh-exec; line 1)`.
+  El router **rechaza al usuario `ispwatch` con la contraseña que tiene ISPWatch**. No es firewall
+  ni dirección: la conexión TCP al 22 se estableció.
+- La contraseña de gestión la generó ISPWatch en julio (`Str::random(24)`, solo letras y números, así
+  que no es un problema de escape). Desde entonces, o en el router se cambió, o el usuario quedó
+  limitado por `address=` a otra red, o no existe. Se corrige en el router y en *Routers → Editar*.
+
+Primero se sospechó del firewall, y eso dejó en el código y en las mejoras una trampa real que **no
+fue** la causa aquí: los scripts de L2TP y WireGuard escriben la regla `ISPWatch-CORE-MGMT` con el
+mismo comentario y cada uno borra la del otro (P-148). Con este PR desplegado, el aviso de Tocaima
+habría dicho directamente «el router RECHAZÓ el usuario y la contraseña».
 
 **Qué cambió.**
 - `RouterProvisioningService` guarda en el log el motivo real: «No se pudo agregar la IP a la lista
@@ -12646,7 +12652,8 @@ Queda anotado como P-148.
   otro error del router se deja tal cual.
 - El mensaje de **timeout** ya no culpa a la deriva de IP «como lo más probable»: el resolver la
   corrige antes de marcar. Ahora manda a revisar primero el firewall de entrada (`ISPWatch-CORE-MGMT`
-  con la red del túnel correcto), luego la dirección y luego el servicio SSH.
+  con la red del túnel correcto), luego la dirección y luego el servicio SSH. Es un orden de
+  revisión, no un diagnóstico: en Tocaima la causa fue otra.
 - `Customers.vue`: con `success === false`, aviso amarillo de 15 s con el motivo (cierra P-145).
 - `RouterPolicyInstallerService` se pide al contenedor en vez de `new`, para poder sustituirlo en
   pruebas.

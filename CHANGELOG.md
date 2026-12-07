@@ -31,8 +31,8 @@ técnica, sección 152.
   operación que acabas de hacer. Antes podía mostrar el error de otra (al suspender salía
   «Failed to remove IP from suspended list», que es de una reconexión).
 - **El mismo motivo queda en el panel de Failover de Cortes.**
-- **«Nadie respondió en esa dirección»** manda a revisar primero el firewall del router, que es
-  donde estaba el problema en el caso que lo destapó.
+- **«Nadie respondió en esa dirección»** manda a revisar primero el firewall del router, y ya no
+  culpa a un cambio de IP que ISPWatch corrige solo.
 
 ## [1.8.0] — 2026-12-07
 
