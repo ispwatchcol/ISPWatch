@@ -145,14 +145,42 @@ class Router extends Model
     }
 
     /**
-     * Transporte del túnel. Por defecto L2TP: es lo que corre la flota vieja y
-     * lo único que soporta RouterOS v6.
+     * Transporte EFECTIVO del túnel: el que ISPWatch usa de verdad para llegar
+     * al router. Por defecto L2TP: es lo que corre la flota y lo único que
+     * soporta RouterOS v6.
+     *
+     * La columna `vpn_transport` sola no basta. WireGuard está apagado en
+     * ISPWatch (ver wireguardTransportEnabled), así que un router que la base
+     * marque como WireGuard se gestiona igual por L2TP. Por eso aquí se mira el
+     * interruptor y no solo la columna: todo lo que decide a qué dirección
+     * marcar (RouterEndpointResolver, el script VPN, vpn:verify-tunnels) pasa
+     * por este método.
      */
     public function vpnTransport(): string
     {
-        return $this->vpn_transport === self::TRANSPORT_WIREGUARD
+        return $this->vpn_transport === self::TRANSPORT_WIREGUARD && self::wireguardTransportEnabled()
             ? self::TRANSPORT_WIREGUARD
             : self::TRANSPORT_L2TP;
+    }
+
+    /**
+     * ¿ISPWatch usa WireGuard como transporte hacia los routers?
+     *
+     * APAGADO por defecto desde el 2026-12-07. En la infraestructura del CORE,
+     * el WireGuard es de OTRO aplicativo (Olterra); el de ISPWatch es L2TP. El
+     * 30-jul CORE_TOCAIMA se pasó a WireGuard en la base de ISPWatch, y desde
+     * entonces ISPWatch marcaba al overlay 172.18.16.2, que no era el suyo: las
+     * altas no se cargaban al router y los clientes que pagaban seguían cortados,
+     * mientras el túnel L2TP de ISPWatch estaba vivo y sin usar. Ver § 150 de
+     * BITACORA_TECNICA.
+     *
+     * Se apaga y no se borra: el código WireGuard sigue probado y se reactiva
+     * con MIKROTIK_WIREGUARD_TRANSPORT=true el día que ISPWatch tenga un CORE
+     * donde el WireGuard sea suyo.
+     */
+    public static function wireguardTransportEnabled(): bool
+    {
+        return (bool) config('services.mikrotik.wireguard_transport', false);
     }
 
     public function usesWireguard(): bool

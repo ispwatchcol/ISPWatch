@@ -89,4 +89,51 @@ class DuplicateVpnTunnelDetectionTest extends TestCase
         $this->assertFalse($result['connected']);
         $this->assertStringContainsString('no conectada', $result['message']);
     }
+
+    /**
+     * El CORE es compartido con otro aplicativo (Olterra). El 2026-12-07 el
+     * botón de Tocaima avisó «HAY OTRO TÚNEL desde la misma IP pública» por
+     * `olterra-demo-CORE_VIOTA`. Solo dos L2TP/IPsec se disputan la política
+     * IPsec de esa pública; una sesión de otro tipo convive sin problema.
+     */
+    public function test_a_non_l2tp_session_on_the_same_public_ip_is_not_a_duplicate(): void
+    {
+        $sessions = [
+            ['name' => 'mL6b8SjaHa', 'service' => 'l2tp', 'address' => '172.16.16.254', 'caller_id' => '190.14.255.110', 'uptime' => '3h'],
+            ['name' => 'olterra-demo-CORE_VIOTA', 'service' => 'sstp', 'address' => '198.18.1.1', 'caller_id' => '190.14.255.110', 'uptime' => '2h'],
+        ];
+
+        $result = $this->managerReturning($sessions)->isVpnConnected('mL6b8SjaHa');
+
+        $this->assertSame([], $result['duplicate_tunnels']);
+        $this->assertSame('✅ VPN ACTIVA', $result['message']);
+    }
+
+    public function test_two_l2tp_sessions_on_the_same_public_ip_still_collide(): void
+    {
+        // Si la otra sesión SÍ es L2TP, el choque es real y el aviso se queda.
+        $sessions = [
+            ['name' => 'mL6b8SjaHa', 'service' => 'l2tp', 'address' => '172.16.16.254', 'caller_id' => '190.14.255.110', 'uptime' => '1m'],
+            ['name' => 'olterra-demo-CORE_VIOTA', 'service' => 'l2tp', 'address' => '198.18.1.1', 'caller_id' => '190.14.255.110', 'uptime' => '40s'],
+        ];
+
+        $result = $this->managerReturning($sessions)->isVpnConnected('mL6b8SjaHa');
+
+        $this->assertCount(1, $result['duplicate_tunnels']);
+        $this->assertSame('olterra-demo-CORE_VIOTA', $result['duplicate_tunnels'][0]['name']);
+    }
+
+    public function test_a_session_of_unknown_type_is_still_treated_as_l2tp(): void
+    {
+        // Sin `service` no sabemos el tipo: se avisa. Callar un choque real
+        // cuesta más que un aviso de más.
+        $sessions = [
+            ['name' => 'aaa', 'service' => 'l2tp', 'address' => '172.16.17.10', 'caller_id' => '200.1.1.1', 'uptime' => '1m'],
+            ['name' => 'bbb', 'address' => '172.16.17.11', 'caller_id' => '200.1.1.1', 'uptime' => '1m'],
+        ];
+
+        $result = $this->managerReturning($sessions)->isVpnConnected('aaa');
+
+        $this->assertCount(1, $result['duplicate_tunnels']);
+    }
 }

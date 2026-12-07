@@ -17,6 +17,21 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.7.3] — 2026-12-07
+
+Corrección para routers que el sistema intentaba gestionar por un túnel que no era el suyo.
+Detalle en la bitácora técnica, sección 150.
+
+### Corregido
+
+- **Altas que no se cargaban al router y clientes que pagaban y seguían cortados.** Un router
+  quedó marcado para gestionarse por WireGuard, pero en el central ese túnel es de otro
+  aplicativo: ISPWatch marcaba a una dirección que no era la suya («No se pudo abrir SSH al
+  router 172.18.x.x»). Ahora ISPWatch gestiona **todos** los routers por su túnel L2TP.
+- **«HAY OTRO TÚNEL desde la misma IP pública»** ya no aparece por un túnel de otro tipo o de
+  otro aplicativo. Solo avisa cuando dos túneles L2TP entran desde la misma conexión, que es
+  cuando de verdad se tumban entre sí.
+
 ## [1.7.2] — 2026-12-04
 
 Dos correcciones para quien integra un servidor RADIUS (AAA). Detalle en la bitácora técnica,

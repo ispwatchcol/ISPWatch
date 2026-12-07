@@ -62,13 +62,10 @@ class WireguardTransportTest extends TestCase
         $this->assertFalse($router->usesWireguard());
     }
 
-    public function test_transport_reads_wireguard_when_set(): void
-    {
-        $router = new Router();
-        $router->vpn_transport = Router::TRANSPORT_WIREGUARD;
-
-        $this->assertTrue($router->usesWireguard());
-    }
+    // Que la columna `wireguard` se respete depende ahora del interruptor
+    // services.mikrotik.wireguard_transport (apagado por defecto), y leer la
+    // configuración necesita la app: esa prueba vive en
+    // Tests\Feature\Router\VpnTransportSwitchTest.
 
     public function test_unknown_transport_value_falls_back_to_l2tp(): void
     {

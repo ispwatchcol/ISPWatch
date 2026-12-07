@@ -1725,7 +1725,8 @@ está en [7.1](#71-cómo-funciona-esto-es-lo-más-importante-del-sistema).
 > **túnel duplicado**: dos equipos (o el mismo equipo con una configuración vieja que quedó puesta)
 > marcando la VPN desde la **misma conexión a internet**. Se tumban entre sí cada pocos minutos y
 > el sistema pierde el control del router aunque lo veas "activo". Ahora **Verificar VPN** te lo
-> avisa. La solución es dejar **un solo túnel** por cada conexión a internet.
+> avisa. La solución es dejar **un solo túnel L2TP** por cada conexión a internet. Un túnel de
+> otro tipo (de otro aplicativo) desde la misma conexión no cuenta y no dispara el aviso.
 
 > **Si "Fijar interfaz WAN" no logra leer las interfaces**, la ventana te explica cuál de los dos
 > saltos falló (el sistema al equipo central, o el equipo central al router) y **siempre te deja
@@ -1801,21 +1802,19 @@ cortarlo, reconectarlo, leer las interfaces, medir el tráfico— pasa por ese t
 sigue facturándoles y sigue marcando cortes en pantalla, pero **ninguna orden llega al equipo**.
 Por eso el primer paso de casi todo diagnóstico de red es **Verificar VPN**.
 
-**Hay dos tipos de túnel** y el sistema elige solo según la versión del equipo:
+**ISPWatch usa un solo tipo de túnel: L2TP**, en todos los equipos (v6 y v7). Se sabe que
+está vivo por la sesión activa contra el central. No tienes que elegir nada: el script VPN
+siempre arma ese túnel.
 
-| Tipo | Para qué equipos | Cómo se sabe si está vivo |
-|---|---|---|
-| **WireGuard** | RouterOS **v7** en adelante | Por el último saludo del equipo (se renueva cada pocos minutos) |
-| **L2TP** | RouterOS **v6**, que no soporta WireGuard | Por la sesión activa contra el central |
+> **Si en el equipo ves también un túnel WireGuard,** no es de ISPWatch: pertenece a otro
+> aplicativo. No lo borres pensando que sobra, y no le pidas a ISPWatch que lo use.
 
-No tienes que elegir nada: al generar el script VPN el sistema mira la versión del equipo y
-arma el que corresponde.
-
-> **Por qué se cambió a WireGuard en los equipos nuevos.** Un router con dos salidas a internet
-> podía mandar media conversación por una y media por la otra, y el túnel L2TP se caía en bucle.
-> Pasó de verdad: un equipo estuvo **8 días caído con 212 clientes sin gestión** y nadie se dio
+> **Routers con dos salidas a internet.** Un router con dos salidas podía mandar media
+> conversación del túnel por una y media por la otra, y el túnel se caía en bucle. Pasó de
+> verdad: un equipo estuvo **8 días caído con 212 clientes sin gestión** y nadie se dio
 > cuenta, porque el sistema sólo avisaba de fallos cliente por cliente, nunca de "este router no
-> está". WireGuard no tiene ese problema, y desde entonces hay una revisión automática.
+> está". El script VPN ya trae las reglas que lo evitan, y desde entonces hay una revisión
+> automática.
 
 **La revisión automática.** Cada 30 minutos el sistema comprueba todos los túneles y **avisa por
 correo** los que encuentre caídos. Sólo mira y avisa: no toca nada ni intenta arreglarlo.
