@@ -17,6 +17,25 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.8.0] — 2026-12-07
+
+Diagnóstico del túnel con el central más claro. Detalle en la bitácora técnica, sección 151.
+
+### Agregado
+
+- **La ficha del router dice por qué túnel lo gestiona ISPWatch** («Túnel con el central: L2TP»),
+  y avisa si la ficha estaba marcada con otro tipo.
+- **Comando `vpn:wireguard-residue`** para quien opera el central: lista lo que ISPWatch dejó de
+  WireGuard y, solo si se pide, retira lo suyo que ya nadie usa. Nunca toca lo de otro aplicativo.
+
+### Corregido
+
+- **«Verificar VPN» revisa el túnel que de verdad se usa.** Antes podía decir «VPN ACTIVA» por un
+  túnel sobrante mientras la gestión del router fallaba.
+- **«No se pudo abrir SSH al router»** ya no afirma que el router rechazó la conexión ni culpa al
+  puerto. Dice que el equipo no explicó la causa y manda a revisar primero que la dirección sea la
+  de ese router.
+
 ## [1.7.3] — 2026-12-07
 
 Corrección para routers que el sistema intentaba gestionar por un túnel que no era el suyo.
