@@ -212,6 +212,16 @@ class PppSecretManager
             return [];
         }
 
+        // Solo dos L2TP/IPsec se pisan: el CORE arma la política IPsec por IP
+        // pública y puerto 1701, y dos clientes detrás del mismo NAT se la
+        // disputan. Una sesión de otro tipo (SSTP, OVPN...) desde la misma
+        // pública convive sin problema. El CORE es compartido con otro
+        // aplicativo (Olterra), así que comparar solo el caller-id daba
+        // falsas alarmas de «túnel duplicado» contra sesiones que no eran L2TP.
+        if ($this->isKnownNonL2tp($session)) {
+            return [];
+        }
+
         $siblings = [];
 
         foreach ($connections as $other) {
@@ -219,6 +229,9 @@ class PppSecretManager
                 continue;
             }
             if (trim((string) ($other['caller_id'] ?? '')) !== $callerId) {
+                continue;
+            }
+            if ($this->isKnownNonL2tp($other)) {
                 continue;
             }
 
@@ -230,6 +243,19 @@ class PppSecretManager
         }
 
         return $siblings;
+    }
+
+    /**
+     * ¿La sesión dice ser de un tipo que NO es L2TP?
+     *
+     * Sin `service` no sabemos el tipo, y entonces se trata como L2TP: es lo
+     * prudente, porque callar un choque real cuesta más que un aviso de más.
+     */
+    private function isKnownNonL2tp(array $session): bool
+    {
+        $service = strtolower(trim((string) ($session['service'] ?? '')));
+
+        return $service !== '' && $service !== 'l2tp';
     }
 
     // ==================== PPP SECRET MANAGEMENT ====================

@@ -120,7 +120,7 @@ flowchart TB
     end
 
     subgraph "Red del ISP"
-        CORE["Router CORE MikroTik<br/>concentrador WireGuard + L2TP/IPSec"]
+        CORE["Router CORE MikroTik<br/>concentrador L2TP/IPSec"]
         RB1["RouterBoard cliente 1"]
         RB2["RouterBoard cliente N"]
     end
@@ -1160,9 +1160,27 @@ router en dos saltos.
 
 ### Transporte del túnel: WireGuard o L2TP, por router
 
-La columna `router.vpn_transport` decide el transporte de cada equipo. **No es una
-migración en curso, es un estado permanente**: WireGuard existe desde RouterOS 7.1
-y en v6 no lo hay.
+> **Desde el 2026-12-07 WireGuard está APAGADO en ISPWatch** (bitácora § 150). En
+> el CORE, el WireGuard es de **otro aplicativo (Olterra)**; el transporte de
+> ISPWatch es **L2TP**. El interruptor es `services.mikrotik.wireguard_transport`
+> (`MIKROTIK_WIREGUARD_TRANSPORT`, por defecto `false`). Mientras esté apagado,
+> `Router::vpnTransport()` devuelve `l2tp` para **todos** los routers aunque la
+> columna diga `wireguard`. Ese método es el **transporte efectivo**, y por él
+> pasa todo lo que decide a qué dirección marcar: `RouterEndpointResolver`,
+> `VpnService::generateScript()` y `vpn:verify-tunnels`. No se usa la columna
+> a pelo.
+>
+> Por qué: CORE_TOCAIMA (#45) quedó marcado como WireGuard en julio y ISPWatch
+> marcaba a `172.18.16.2`, que no era suyo, mientras su túnel L2TP estaba vivo y
+> sin usar. Las altas no se cargaban al router y los clientes que pagaban seguían
+> cortados. El código WireGuard se conserva probado; antes de volver a
+> encenderlo, ver P-146 en `MEJORAS_RECOMENDADAS.md`.
+
+La columna `router.vpn_transport` decide el transporte de cada equipo **cuando el
+interruptor está encendido**. **No es una migración en curso, es un estado
+permanente**: WireGuard existe desde RouterOS 7.1 y en v6 no lo hay. No hay
+selección automática por versión: solo usa WireGuard un router marcado así en la
+base.
 
 **Cómo se lee la versión (`App\Support\RouterOsVersion`).** `router.firmware_version`
 guarda tres formatos, los tres legítimos y los tres en producción: la versión cruda
@@ -1230,6 +1248,14 @@ tabla y lo reportan `vpn:verify-tunnels` (estado `DUPLICADO`, distinto de `DOWN`
 porque el túnel no está caído), el botón *Verificar VPN* y la lectura de
 interfaces WAN. Antes nada lo miraba: se decía "✅ VPN ACTIVA" y la gestión
 fallaba a continuación sin que nada relacionara ambas cosas.
+
+**Solo dos L2TP se pisan** (2026-12-07, bitácora § 150). El CORE arma la política
+IPsec por IP pública y puerto 1701, y eso es lo que se disputan dos clientes
+detrás del mismo NAT. Una sesión de otro tipo (SSTP, OVPN…) desde la misma
+pública convive sin problema. Como el CORE es compartido con otro aplicativo,
+`sessionsSharingCallerId()` ahora descarta las sesiones cuyo `service` se sabe
+que no es `l2tp`. Sin `service` la sesión se trata como L2TP: callar un choque
+real cuesta más que un aviso de más.
 
 **Las claves las acuña ISPWatch** con phpseclib (X25519), no el router. Si
 esperáramos a que el equipo nos entregara su clave pública haría falta un túnel

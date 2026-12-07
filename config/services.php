@@ -71,4 +71,19 @@ return [
         'saas_status_cache_store' => env('CONVERZA_SAAS_STATUS_CACHE_STORE', 'file'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | MikroTik · transporte VPN hacia los routers
+    |--------------------------------------------------------------------------
+    |
+    | `wireguard_transport` APAGADO por defecto. En el CORE el WireGuard es de
+    | otro aplicativo (Olterra) y el de ISPWatch es L2TP; con esto en false,
+    | todo router se gestiona por L2TP aunque la base lo marque como WireGuard.
+    | Ver App\Models\Router::wireguardTransportEnabled().
+    |
+    */
+    'mikrotik' => [
+        'wireguard_transport' => (bool) env('MIKROTIK_WIREGUARD_TRANSPORT', false),
+    ],
+
 ];

@@ -4,7 +4,7 @@
 > relevante, módulos de negocio y trazabilidad entre componentes.
 > Documento pensado para mantenimiento a largo plazo: **si cambias código, actualiza aquí.**
 
-**Última actualización:** 2026-11-26 · Rama: `feat/tecnico-solo-sus-equipos`
+**Última actualización:** 2026-12-07 · Rama: `fix/vpn-transporte-l2tp-tocaima`
 
 Últimos bloques de trabajo, unificados en esta rama:
 
@@ -12470,3 +12470,78 @@ clásico y sin IP.
 **Visto y no corregido.** `Customers.vue` muestra aviso verde aunque la respuesta traiga
 `success: false` (router clásico que no aplicó el corte): P-145.
 
+
+---
+
+## 150. WireGuard apagado en ISPWatch: Tocaima volvía a gestionarse por un overlay ajeno — 2026-12-07
+
+**El reporte.** Tocaima mandó tres capturas el mismo día:
+
+1. *Pago registrado — el servicio NO quedó reactivado*: «no se pudo completar la comunicación
+   con el router del cliente».
+2. *Cliente creado con advertencia*: «No se pudo abrir SSH al router 172.18.16.2:22 desde el
+   CORE… `<connection failed> 172.18.16.2:22 (47)`».
+3. *Verificar VPN*: «⚠️ VPN ACTIVA pero HAY OTRO TÚNEL desde la misma IP pública
+   (190.14.255.110): olterra-demo-CORE_VIOTA (198.18.1.1)».
+
+**Causa raíz.** En el CORE, **el WireGuard es de otro aplicativo (Olterra); el de ISPWatch es
+L2TP** (dato del usuario). CORE_TOCAIMA (#45) estaba marcado en la base como
+`vpn_transport=wireguard`, `wg_address=172.18.16.2` desde que se pasó a WireGuard el 30-jul (así
+figura en la tabla de la flota del § 40). `RouterEndpointResolver` no consulta `/ppp active` para un router
+WireGuard: usa `wg_address` tal cual. ISPWatch marcaba entonces a un overlay que no era suyo,
+mientras su propio túnel L2TP (`mL6b8SjaHa`) estaba vivo y sin usar. Por eso fallaban a la vez
+el alta (captura 2) y la reconexión al pagar (captura 1).
+
+La captura 3 engañaba por partida doble:
+- *Verificar VPN* (`VpnService::verifyConnection`) **solo mira L2TP**, sin importar el
+  transporte. Dijo «VPN ACTIVA» por el túnel que ISPWatch no estaba usando.
+- El aviso de túnel duplicado comparaba **solo el `caller-id`**. `olterra-demo-CORE_VIOTA` no es
+  un usuario de ISPWatch (ISPWatch los genera con `Str::random(10)`): es una sesión del otro
+  aplicativo que entra al mismo CORE desde la misma pública. Solo dos L2TP/IPsec se disputan la
+  política IPsec de una pública. Si esa sesión es de otro tipo, el aviso era falso.
+
+No hay selección automática de transporte por versión: solo usa WireGuard un router marcado así
+en la base. El manual de usuario decía lo contrario («el sistema elige solo según la versión del
+equipo»), y eso también se corrigió.
+
+**Qué se hizo.**
+- **Interruptor `services.mikrotik.wireguard_transport`** (`MIKROTIK_WIREGUARD_TRANSPORT`,
+  **por defecto `false`**). `Router::vpnTransport()` pasa a ser el **transporte efectivo**:
+  devuelve `wireguard` solo si la columna lo dice **y** el interruptor está encendido. Como
+  `usesWireguard()` cuelga de él, todos los que deciden a qué dirección marcar quedan cubiertos
+  sin tocarlos: `RouterEndpointResolver` (lee la IP viva de `/ppp active` y la escribe en la
+  base), `VpnService::generateScript()` (emite el script L2TP) y `vpn:verify-tunnels` (revisa la
+  sesión L2TP). El código WireGuard se **apaga, no se borra**: sigue probado y se reenciende el
+  día que ISPWatch tenga un CORE donde el WireGuard sea suyo.
+- **`PppSecretManager::sessionsSharingCallerId()`** descarta las sesiones cuyo `service` se sabe
+  que no es `l2tp`. Sin `service` se tratan como L2TP: callar un choque real cuesta más que un
+  aviso de más. La lectura por SSH de `/ppp active` ya solo devolvía filas `l2tp`.
+- **Datos de producción**, por SQL que corre el usuario (la base no se toca desde local):
+  `UPDATE router SET vpn_transport='l2tp', wg_address=NULL` para CORE_TOCAIMA. Con eso se arregla
+  sin esperar al despliegue; el interruptor evita que vuelva a pasar con cualquier otro router.
+
+**Pruebas.**
+- `tests/Feature/Router/VpnTransportSwitchTest.php` (5): el interruptor viene apagado; un router
+  marcado `wireguard` se gestiona por L2TP; encendido, la columna vuelve a mandar; el caso
+  Tocaima completo (resolver con `/ppp active` falso: marca a `172.16.16.254`, no a
+  `172.18.16.2`, y la IP viva queda en la base), y `generateScript()` emite `l2tp-client` y no
+  `/interface/wireguard`.
+- `DuplicateVpnTunnelDetectionTest` (+3): una sesión SSTP desde la misma pública no es duplicado;
+  dos L2TP sí; una sesión sin `service` cuenta como L2TP.
+- `WireguardTransportTest::test_transport_reads_wireguard_when_set` se movió a la prueba nueva:
+  leer el interruptor necesita la app, y esa clase es PHPUnit puro.
+
+**Operación (para el ISP).** Los clientes que pagaron mientras tanto los reconecta solo
+`billing:reconcile-reconnections` (cada hora, hasta 4 intentos: ~30 min, 2 h, 6 h). Si se agotan,
+*Acciones masivas → reconexiones pendientes*. El alta que no se cargó se reintenta con *Cargar a
+RB*.
+
+**Visto y no corregido.**
+- P-146: antes de reencender WireGuard hay que hacer que *Verificar VPN* mire el transporte,
+  mostrar el transporte en la ficha del router y decidir qué se hace con la interfaz
+  `ISPWatch-WG` y sus peers en el CORE (creados en julio).
+- P-147: el mensaje de fallo SSH afirma «TCP reset» ante cualquier `<connection failed>`; el
+  número entre paréntesis de RouterOS (12, 47, 101, 140) no tiene significado documentado.
+- Si `olterra-demo-CORE_VIOTA` resulta ser L2TP, el choque es real y el aviso se va a seguir
+  viendo: ese equipo tiene que dejar de usar L2TP contra este CORE. Es del lado del otro
+  aplicativo.
