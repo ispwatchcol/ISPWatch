@@ -1098,6 +1098,7 @@ servidor envió algo de verdad; afirmar lo contrario ensuciaría la constancia d
 | `billing:statement` | Extracto conciliable de un mes bajo todos los criterios, con el precio de cada diferencia |
 | `billing:repair-paid-suspended {--tenant=} {--apply}` | Reconecta a los que ya pagaron pero quedaron marcados suspendidos (arranca en dry-run) |
 | `vpn:verify-tunnels` | Alerta los routers sin túnel vivo contra el CORE |
+| `vpn:wireguard-residue {--apply} {--stale=60}` | Lista lo que ISPWatch dejó de WireGuard en el CORE (interfaz `ISPWatch-WG`, direcciones, peers). Con `--apply` retira lo suyo sin uso; nunca lo que no lleva su marca. Se niega si WireGuard está encendido |
 | `billing:send-reminders` | Recordatorios de pago |
 | `billing:process-overdue` | Procesamiento manual de morosos |
 | `billing:simulate` | Simulador del ciclo completo |
@@ -1173,8 +1174,15 @@ router en dos saltos.
 > Por qué: CORE_TOCAIMA (#45) quedó marcado como WireGuard en julio y ISPWatch
 > marcaba a `172.18.16.2`, que no era suyo, mientras su túnel L2TP estaba vivo y
 > sin usar. Las altas no se cargaban al router y los clientes que pagaban seguían
-> cortados. El código WireGuard se conserva probado; antes de volver a
-> encenderlo, ver P-146 en `MEJORAS_RECOMENDADAS.md`.
+> cortados. El código WireGuard se conserva probado.
+>
+> **Desde el § 151, todo lo que mira el túnel usa el transporte efectivo.** *Verificar VPN*
+> (`VpnService::verifyConnection`) lee en WireGuard el `last-handshake` del peer, no toca
+> `router.ip` y avisa si el router sigue discando también por L2TP. La ficha
+> (`GET /api/routers/{id}`) trae `vpn_transport_effective` junto a la columna, y la pantalla
+> avisa cuando no coinciden. `vpn:wireguard-residue` retira del CORE lo que ISPWatch dejó y
+> ya no usa. La lectura de duraciones de RouterOS vive en `App\Support\RouterOsDuration`,
+> compartida por la verificación y `vpn:verify-tunnels`.
 
 La columna `router.vpn_transport` decide el transporte de cada equipo **cuando el
 interruptor está encendido**. **No es una migración en curso, es un estado

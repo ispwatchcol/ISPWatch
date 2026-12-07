@@ -183,6 +183,17 @@ class Router extends Model
         return (bool) config('services.mikrotik.wireguard_transport', false);
     }
 
+    /**
+     * `vpn_transport_effective` en el JSON: por qué túnel lo gestiona ISPWatch
+     * de verdad. La ficha lo muestra junto a la columna, porque las dos pueden
+     * diferir (P-146): nadie pudo ver que Tocaima estaba marcado WireGuard.
+     * No va en `$appends`: solo lo pide la ficha (RouterController::show).
+     */
+    public function getVpnTransportEffectiveAttribute(): string
+    {
+        return $this->vpnTransport();
+    }
+
     public function usesWireguard(): bool
     {
         return $this->vpnTransport() === self::TRANSPORT_WIREGUARD;

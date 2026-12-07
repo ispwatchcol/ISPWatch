@@ -332,7 +332,7 @@ aviso dice en qué punto se cortó, y cada punto se arregla en un sitio distinto
 | Si el aviso dice… | Qué pasó | Dónde mirar |
 |---|---|---|
 | `authentication failure` | El sistema llegó al router y el **router rechazó la clave**. En el equipo no se ejecutó nada | El usuario y la contraseña de ESE router en **Routers → Editar**. Si estás seguro de que son correctos, mira el punto siguiente |
-| `<connection failed>` · `action timed out` | No se pudo ni abrir la sesión con el router | La IP del router (puede haber cambiado al reconectar el túnel), el **Puerto SSH** y que el servicio SSH acepte al CORE |
+| `<connection failed>` · `action timed out` | No se pudo ni abrir la sesión con el router. El equipo no dice por qué | En este orden: que la IP sea la de **este** router (puede haber cambiado al reconectar el túnel), el **Puerto SSH** y que el servicio SSH acepte al CORE |
 | `bad parameter` · `no such item` | El router **sí ejecutó** y rechazó la orden | El plan o el perfil que falta en ese equipo, según diga el detalle |
 
 > 🔐 **La trampa del primer caso.** Quien se conecta al router **es el CORE**, no ISPWatch ni tu
@@ -1804,7 +1804,9 @@ Por eso el primer paso de casi todo diagnóstico de red es **Verificar VPN**.
 
 **ISPWatch usa un solo tipo de túnel: L2TP**, en todos los equipos (v6 y v7). Se sabe que
 está vivo por la sesión activa contra el central. No tienes que elegir nada: el script VPN
-siempre arma ese túnel.
+siempre arma ese túnel. En la ficha del router, junto a **Activar Script**, lo ves como
+**«Túnel con el central: L2TP»**. Si la ficha estaba marcada con otro tipo, debajo aparece un
+aviso en naranja que te dice por cuál lo gestiona ISPWatch de verdad.
 
 > **Si en el equipo ves también un túnel WireGuard,** no es de ISPWatch: pertenece a otro
 > aplicativo. No lo borres pensando que sobra, y no le pidas a ISPWatch que lo use.
