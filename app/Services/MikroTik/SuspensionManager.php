@@ -3,6 +3,7 @@
 namespace App\Services\MikroTik;
 
 use App\Services\MikroTik\Concerns\BuildsCoreSshExec;
+use App\Services\MikroTik\Concerns\DetectsSshExecFailures;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -14,6 +15,7 @@ use Illuminate\Support\Facades\Log;
 class SuspensionManager
 {
     use BuildsCoreSshExec;
+    use DetectsSshExecFailures;
 
     private MikroTikConnectionManager $connectionManager;
     private MikroTikApiProtocol $apiProtocol;
@@ -417,6 +419,28 @@ class SuspensionManager
     }
 
     /**
+     * Lo que el operador lee cuando el corte o la reconexión no llegan al router.
+     *
+     * El texto crudo de RouterOS («action timed out - try again») no dice qué
+     * salto falló ni qué revisar. La carga de clientes ya lo traducía con
+     * DetectsSshExecFailures; el corte no, y por eso Tocaima (2026-12-07) solo
+     * veía un genérico. Un error que no es de conexión ni de clave se deja tal
+     * cual: es el router hablando, y es lo más preciso que hay.
+     */
+    protected function explainSshExecRunError(string $runError, string $clientIp, ?int $clientSshPort): string
+    {
+        if ($this->isSshExecAuthFailure($runError)) {
+            return $this->sshExecAuthFailureMessage($clientIp, $runError, $clientSshPort);
+        }
+
+        if ($this->isSshExecConnectionFailure($runError)) {
+            return $this->sshExecConnectionFailureMessage($clientIp, $runError, $clientSshPort);
+        }
+
+        return 'Error: ' . $runError;
+    }
+
+    /**
      * Execute a command on client router via CORE ssh-exec
      */
     private function executeSshExecViaCore(
@@ -491,7 +515,7 @@ class SuspensionManager
                 return [
                     'success' => false,
                     'method' => 'CORE_SSH_EXEC',
-                    'message' => 'Error: ' . $runError,
+                    'message' => $this->explainSshExecRunError($runError, $clientIp, $clientSshPort),
                 ];
             }
 

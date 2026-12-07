@@ -929,7 +929,7 @@ Registra el resultado por **(tenant, cliente, periodo, acción)** — hay un ín
 | `status` | varchar(255) | CHECK: `success`, `failed`, `pending` |
 | `attempts` | smallint | Máx. 4 |
 | `next_retry_at` | timestamp | Backoff 30 min / 2h / 6h / 24h |
-| `error_message` | text | Texto libre del equipo. **No se expone al navegador** |
+| `error_message` | text | Qué se intentó + lo que dijo el router o el CORE (desde 1.8.1; antes un genérico, § 152). Lo ven el panel de failover y quien corta o reconecta a mano. **No sale en el flujo de cobro** (§ 72) |
 
 Backoff más agresivo que en facturación por diseño: *un corte sin aplicar es fuga de ingreso*.
 

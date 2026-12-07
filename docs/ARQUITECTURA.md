@@ -1383,9 +1383,12 @@ tres casos terminan en «no se cargó al router», pero mandan a sitios distinto
 
 | Salida del CORE | Qué pasó | Dónde está el remedio |
 |---|---|---|
-| `<connection failed>`, `action timed out`, `connection refused` | La sesión SSH **no se abrió**. En el cliente no corrió nada | IP overlay obsoleta, puerto SSH, `available from` del servicio |
+| `<connection failed>`, `action timed out`, `connection refused` | La sesión SSH **no se abrió**. En el cliente no corrió nada | Timeout: primero el firewall de entrada del cliente (regla `ISPWatch-CORE-MGMT` con la red del túnel en uso, § 152), luego la IP overlay y el servicio SSH. `<connection failed>`: la IP, el puerto, el `available from` |
 | `authentication failure` | La sesión se abrió y el cliente **rechazó la clave**. Tampoco corrió nada | Credenciales del router en ISPWatch, `address=` del usuario de RouterOS, o la IP ahora es de otro equipo |
 | `bad parameter`, `no such item`, `exit-code ≠ 0` | El cliente ejecutó y **rechazó el comando** | El plan/perfil, el nombre de la cola, la sintaxis |
+
+Desde 1.8.1 el corte y la reconexión (`SuspensionManager`) usan la misma clasificación; antes
+devolvían el texto crudo del CORE y `RouterProvisioningService` lo cambiaba por un genérico.
 
 El del medio es el que se añadió el 2026-09-22, y hasta entonces caía en el tercer cajón:
 la palabra «failure» hace match con el vocabulario de error genérico, así que un rechazo de

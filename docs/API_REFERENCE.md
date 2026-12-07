@@ -387,8 +387,25 @@ Recurso base: `apiResource('customers', CustomerProfileController::class)`.
 | `POST` | `/api/customers/bulk-provision` | `activate_deactivate_clients` | Masivo **síncrono** (legado) |
 | `POST` | `/api/customers/bulk-provision-async` | `activate_deactivate_clients` | Masivo **asíncrono** (job en cola) |
 | `GET` | `/api/customers/bulk-provision-status/{jobId}` | `activate_deactivate_clients` | Progreso del masivo |
-| `POST` | `/api/customers/{id}/suspend` | `activate_deactivate_clients` | Suspende el servicio. En un router RADIUS no escribe en el equipo: el `message` lo dice (desde 1.7.2) |
-| `POST` | `/api/customers/{id}/activate` | `activate_deactivate_clients` | Reactiva el servicio |
+| `POST` | `/api/customers/{id}/suspend` | `activate_deactivate_clients` | Suspende el servicio. En un router RADIUS no escribe en el equipo: el `message` lo dice (desde 1.7.2). Si el router falla: **200** con `success: false` y el motivo del router en `message` (ver abajo) |
+| `POST` | `/api/customers/{id}/activate` | `activate_deactivate_clients` | Reactiva el servicio. Mismo contrato que `suspend` cuando el router falla |
+
+### Suspender / activar cuando el router no aplica el cambio
+
+El estado cambia en ISPWatch de todas formas (la base es el estado deseado; los reconciliadores
+horarios reintentan). La respuesta es **200** con `success: false`:
+
+```json
+{
+  "success": false,
+  "message": "Quedó suspendido en ISPWatch, pero el router NO aplicó el corte: el cliente sigue navegando. ISPWatch lo reintentará solo. Motivo: No se pudo agregar la IP a la lista de suspendidos. No se pudo abrir SSH al router 172.16.16.248:22 desde el CORE. …"
+}
+```
+
+Desde 1.8.1 el motivo es el **del intento que acaba de fallar** y trae lo que dijo el router. Antes
+era un genérico en inglés y podía ser el de la acción contraria (bitácora § 152). Quien consuma la
+respuesta debe mirar `success`, no el código HTTP. `PUT /api/customers/{id}` devuelve el mismo motivo
+en `status_router.message` cuando el cambio de estado no llega al router.
 
 ### `GET /api/customers/map`
 

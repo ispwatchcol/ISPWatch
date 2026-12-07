@@ -941,7 +941,14 @@ const suspendCustomer = async (customer) => {
     try {
         loading.value = true
         const response = await api.customers.suspend(customer.user_id)
-        toast.value?.success('Cliente suspendido', response.data.message || 'El acceso fue bloqueado correctamente.')
+        // P-145: el corte queda en la BD aunque el router falle (200 con
+        // success:false). Un aviso verde ahí hace creer que el cliente ya no
+        // navega.
+        if (response.data.success === false) {
+            toast.value?.warning('El router no aplicó el corte', response.data.message, { duration: 15000 })
+        } else {
+            toast.value?.success('Cliente suspendido', response.data.message || 'El acceso fue bloqueado correctamente.')
+        }
         loadCustomers()
     } catch (err) {
         const msg = err.response?.data?.message || 'Error al suspender el cliente.'
@@ -969,7 +976,11 @@ const activateCustomer = async (customer) => {
     try {
         loading.value = true
         const response = await api.customers.activate(customer.user_id)
-        toast.value?.success('Cliente activado', response.data.message || 'El acceso fue restaurado correctamente.')
+        if (response.data.success === false) {
+            toast.value?.warning('El router no reconectó al cliente', response.data.message, { duration: 15000 })
+        } else {
+            toast.value?.success('Cliente activado', response.data.message || 'El acceso fue restaurado correctamente.')
+        }
         loadCustomers()
     } catch (err) {
         const msg = err.response?.data?.message || 'Error al activar el cliente.'
