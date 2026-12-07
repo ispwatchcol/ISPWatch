@@ -10,9 +10,26 @@ use Illuminate\Support\Facades\Log;
 
 class RouterProvisioningService
 {
+    /**
+     * Por qué falló el último corte o la última reconexión de ESTA instancia.
+     *
+     * Antes el panel reconstruía el motivo leyendo «el log más reciente del
+     * cliente», sin mirar de qué acción era. Como `openLogFor()` reutiliza la
+     * fila abierta de cada acción, el log más nuevo podía ser el de la acción
+     * contraria: en Tocaima (2026-12-07) un corte fallido mostraba «Failed to
+     * remove IP from suspended list», que es el error de una reconexión vieja.
+     * Quien acaba de llamar sabe qué intentó; el motivo se lo da el servicio.
+     */
+    private ?string $lastError = null;
+
     public function __construct(
         private SuspensionManager $suspensionManager = new SuspensionManager()
     ) {}
+
+    public function lastError(): ?string
+    {
+        return $this->lastError;
+    }
 
     /**
      * ¿Este router lo gestiona un AAA externo? Entonces ISPWatch NO le escribe.
@@ -53,6 +70,7 @@ class RouterProvisioningService
     public function suspendCustomer(int $customerId, int $routerId, array $context = []): bool
     {
         $reason = $context['reason'] ?? SuspensionActionLog::REASON_MANUAL;
+        $this->lastError = null;
 
         try {
             $router = Router::with('cutType')->find($routerId);
@@ -71,6 +89,7 @@ class RouterProvisioningService
                 // tiempo de espera completo de dos sesiones SSH y termina en el
                 // mismo sitio, pero con el operador mirando un reloj.
                 Log::warning("[RouterProvisioning] Corte imposible, router {$routerId} sin configurar: {$problema}");
+                $this->lastError = $problema;
                 $this->markLogFailed(
                     $this->openLogFor($customerId, $routerId, SuspensionActionLog::ACTION_SUSPEND, (string) (CustomerProfile::where('user_id', $customerId)->value('ip_user') ?? ''), $reason),
                     $problema
@@ -90,22 +109,26 @@ class RouterProvisioningService
 
             $log = $this->openLogFor($customerId, $routerId, SuspensionActionLog::ACTION_SUSPEND, $ip, $reason);
 
-            $policyInstaller = new RouterPolicyInstallerService();
-            $policyInstaller->ensurePolicyInstalled($router);
+            app(RouterPolicyInstallerService::class)->ensurePolicyInstalled($router);
 
-            $success = $this->addIpToSuspendedList($router, $ip, $customer);
+            $result = $this->addIpToSuspendedList($router, $ip, $customer);
 
-            if ($success) {
+            if ($result['success']) {
                 $this->markLogSuccess($log);
                 Log::info("Customer {$customerId} suspended on router {$routerId}. IP: {$ip}");
                 return true;
             }
 
-            $this->markLogFailed($log, 'Failed to add IP to suspended list');
+            // El motivo real (el que dio el router o el CORE) va al log y al
+            // panel. Antes se guardaba un genérico y el real quedaba solo en
+            // el log del servidor, donde el operador no lo ve.
+            $this->lastError = $this->routerFailure('No se pudo agregar la IP a la lista de suspendidos', $result);
+            $this->markLogFailed($log, $this->lastError);
             return false;
 
         } catch (\Exception $e) {
             Log::error("Failed to suspend customer {$customerId}: {$e->getMessage()}");
+            $this->lastError = $e->getMessage();
             if (isset($log)) {
                 $this->markLogFailed($log, $e->getMessage());
             }
@@ -121,6 +144,7 @@ class RouterProvisioningService
     public function unsuspendCustomer(int $customerId, int $routerId, array $context = []): bool
     {
         $reason = $context['reason'] ?? SuspensionActionLog::REASON_MANUAL;
+        $this->lastError = null;
 
         try {
             $router = Router::find($routerId);
@@ -137,6 +161,7 @@ class RouterProvisioningService
                 // Mismo criterio que en el corte, y aquí importa más: esta
                 // llamada vive DENTRO de la petición que registra un pago.
                 Log::warning("[RouterProvisioning] Reconexión imposible, router {$routerId} sin configurar: {$problema}");
+                $this->lastError = $problema;
                 $this->markLogFailed(
                     $this->openLogFor($customerId, $routerId, SuspensionActionLog::ACTION_UNSUSPEND, (string) (CustomerProfile::where('user_id', $customerId)->value('ip_user') ?? ''), $reason),
                     $problema
@@ -156,19 +181,21 @@ class RouterProvisioningService
 
             $log = $this->openLogFor($customerId, $routerId, SuspensionActionLog::ACTION_UNSUSPEND, $ip, $reason);
 
-            $success = $this->removeIpFromSuspendedList($router, $ip);
+            $result = $this->removeIpFromSuspendedList($router, $ip);
 
-            if ($success) {
+            if ($result['success']) {
                 $this->markLogSuccess($log);
                 Log::info("Customer {$customerId} unsuspended on router {$routerId}. IP: {$ip}");
                 return true;
             }
 
-            $this->markLogFailed($log, 'Failed to remove IP from suspended list');
+            $this->lastError = $this->routerFailure('No se pudo quitar la IP de la lista de suspendidos', $result);
+            $this->markLogFailed($log, $this->lastError);
             return false;
 
         } catch (\Exception $e) {
             Log::error("Failed to unsuspend customer {$customerId}: {$e->getMessage()}");
+            $this->lastError = $e->getMessage();
             if (isset($log)) {
                 $this->markLogFailed($log, $e->getMessage());
             }
@@ -211,6 +238,20 @@ class RouterProvisioningService
         ]);
     }
 
+    /**
+     * «Qué se intentó» + «qué contestó el router». Sin la segunda parte el
+     * operador no tiene por dónde empezar: un firewall que descarta al CORE,
+     * un SSH apagado y una clave cambiada daban todos el mismo texto.
+     */
+    private function routerFailure(string $attempt, array $result): string
+    {
+        $detail = trim((string) ($result['message'] ?? ''));
+
+        return $detail === ''
+            ? "{$attempt}: el router no dio motivo."
+            : "{$attempt}. {$detail}";
+    }
+
     private function markLogSuccess(SuspensionActionLog $log): void
     {
         $log->update([
@@ -236,7 +277,10 @@ class RouterProvisioningService
         ]);
     }
 
-    private function addIpToSuspendedList(Router $router, string $ip, CustomerProfile $customer): bool
+    /**
+     * @return array{success: bool, message?: string}
+     */
+    private function addIpToSuspendedList(Router $router, string $ip, CustomerProfile $customer): array
     {
         $customerName = trim("{$customer->name} {$customer->last_name}");
         // router.ip drifts on every L2TP reconnect and SSH may not be on 22 —
@@ -258,10 +302,13 @@ class RouterProvisioningService
             Log::error("[RouterProvisioning] Error suspending IP {$ip} on router {$router->id}: " . ($result['message'] ?? 'unknown'));
         }
 
-        return $result['success'];
+        return $result;
     }
 
-    private function removeIpFromSuspendedList(Router $router, string $ip): bool
+    /**
+     * @return array{success: bool, message?: string}
+     */
+    private function removeIpFromSuspendedList(Router $router, string $ip): array
     {
         $endpoint = app(\App\Services\MikroTik\RouterEndpointResolver::class)->resolve($router);
 
@@ -278,6 +325,6 @@ class RouterProvisioningService
             Log::error("[RouterProvisioning] Error unsuspending IP {$ip} on router {$router->id}: " . ($result['message'] ?? 'unknown'));
         }
 
-        return $result['success'];
+        return $result;
     }
 }

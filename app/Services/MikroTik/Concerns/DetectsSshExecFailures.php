@@ -131,13 +131,26 @@ trait DetectsSshExecFailures
         // router's. So: no claim we can't back, and the address check goes first.
         $timedOut = (bool) preg_match('/action timed out|connection timed out/i', $output);
 
+        // A timeout used to be pinned on overlay-IP drift ("lo más probable").
+        // RouterEndpointResolver now corrects drift on its own before dialling,
+        // so for an L2TP router that is no longer the likely cause. What remains
+        // is a silent DROP on the client's input chain: Tocaima (2026-12-07)
+        // still had the `ISPWatch-CORE-MGMT` accept rule from the WireGuard
+        // script (172.18.x) after going back to L2TP (172.16.x), so every packet
+        // from the CORE fell to the router's own drop rule. Same comment in both
+        // scripts, so applying one deletes the other's rule.
         $cause = $timedOut
-            ? 'Nadie respondió en esa dirección (la conexión TCP expiró). Lo más probable es que la IP overlay '
-                . 'del router haya cambiado: el secret L2TP del CORE no fija `remote-address`, así que el pool '
-                . 'le asigna otra IP al reconectar y la IP guardada en ISPWatch queda obsoleta. '
-                . 'Verifica en el CORE con `/ppp active print` cuál es la dirección real de este router. '
-                . 'Comprueba también que el servicio SSH esté habilitado (/ip service) y que su `available from` '
-                . 'permita la IP overlay del CORE.'
+            ? 'Nadie respondió en esa dirección: la conexión TCP expiró, y RouterOS no distingue un paquete '
+                . 'perdido de uno descartado. Revisa en este orden: '
+                . '(1) El firewall del router: en `/ip firewall filter`, ANTES de cualquier drop de la cadena input, '
+                . 'debe haber una regla que acepte al CORE desde la red del túnel (comentario `ISPWatch-CORE-MGMT`). '
+                . 'Si en ese router se aplicó alguna vez el script de otro túnel (WireGuard 172.18.x en un router que '
+                . 'va por L2TP 172.16.x, o al revés), esa regla quedó con la red equivocada y el CORE se descarta en '
+                . 'silencio. '
+                . '(2) Que esa sea la dirección de ESTE router: en el CORE, `/ppp active print` debe mostrar su sesión '
+                . 'con esa IP. '
+                . '(3) Que el servicio SSH esté habilitado (/ip service) y que su `available from` permita la IP '
+                . 'overlay del CORE.'
             : 'La conexión falló sin llegar a abrirse, y RouterOS no dice por qué. Revisa en este orden: '
                 . '(1) Que esa sea la dirección de ESTE router: en el CORE, `/ppp active print` debe mostrar su '
                 . 'sesión con esa IP. Si figura con otra, o la IP es de un túnel que ISPWatch no usa, el CORE está '

@@ -17,6 +17,23 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.8.1] — 2026-12-07
+
+Suspender y activar dicen la verdad cuando el router no aplica el cambio. Detalle en la bitácora
+técnica, sección 152.
+
+### Corregido
+
+- **Aviso amarillo, no verde, cuando el router falla.** Si el corte o la reconexión quedan en
+  ISPWatch pero no en el router, el aviso lo dice: el suspendido sigue navegando, o el activado
+  sigue sin servicio, e ISPWatch lo reintentará.
+- **El aviso trae el motivo que dio el router**, no un texto genérico en inglés, y es el de la
+  operación que acabas de hacer. Antes podía mostrar el error de otra (al suspender salía
+  «Failed to remove IP from suspended list», que es de una reconexión).
+- **El mismo motivo queda en el panel de Failover de Cortes.**
+- **«Nadie respondió en esa dirección»** manda a revisar primero el firewall del router, que es
+  donde estaba el problema en el caso que lo destapó.
+
 ## [1.8.0] — 2026-12-07
 
 Diagnóstico del túnel con el central más claro. Detalle en la bitácora técnica, sección 151.

@@ -796,6 +796,14 @@ La pregunta se hace en dos alturas y cada una tiene su sitio:
 | ¿Este **router** es operable? (credenciales, y dirección o VPN) | `Router::manageabilityIssue()` | `RouterProvisioningService::suspendCustomer()` y `unsuspendCustomer()` |
 | ¿Se dan las condiciones para reconectar a **este cliente**? | `ReconnectionPreflight::check()` | `BillingService::reactivateIfCleared()` |
 
+**Por qué falló un corte o una reconexión: pregúntaselo al servicio.** Después de
+`suspendCustomer()` / `unsuspendCustomer()`, `RouterProvisioningService::lastError()` trae el motivo
+de **ese** intento (lo que dijo el router, o por qué no se intentó). No lo reconstruyas leyendo «el
+último `suspension_action_logs` del cliente»: cada acción reutiliza su fila abierta, así que la más
+nueva puede ser la de la acción contraria. Eso mostró en Tocaima el error de una reconexión al
+suspender (bitácora § 152). Es un valor de la instancia: pide el servicio una vez y usa la misma.
+Si el texto no lo lee un cajero, se puede mostrar; en el flujo de cobro, no (§ 72).
+
 La segunda delega la primera. **No repitas la lista de campos** en un tercer sitio: contra un
 equipo dado de alta a medias la sesión SSH no falla, espera, y si eso ocurre dentro de una
 petición que además escribe dinero, el gateway la corta con un 504, el usuario ve un error por

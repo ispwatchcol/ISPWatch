@@ -915,7 +915,8 @@ class CustomerProfileController extends Controller
         // If router assigned, add IP to block list via the provisioning service
         // so the attempt is recorded in suspension_action_logs (failover/sync).
         if ($customer->router_id && $customer->ip_user) {
-            $ok = app(RouterProvisioningService::class)->suspendCustomer(
+            $prov = app(RouterProvisioningService::class);
+            $ok   = $prov->suspendCustomer(
                 (int) $customer->user_id,
                 (int) $customer->router_id,
                 ['reason' => SuspensionActionLog::REASON_MANUAL]
@@ -925,7 +926,8 @@ class CustomerProfileController extends Controller
                 'success' => $ok,
                 'message' => $ok
                     ? 'Cliente suspendido correctamente.'
-                    : 'Cliente suspendido en BD pero error en router: ' . $this->lastRouterError($customer->user_id),
+                    : 'Quedó suspendido en ISPWatch, pero el router NO aplicó el corte: el cliente sigue navegando. '
+                        . 'ISPWatch lo reintentará solo. Motivo: ' . $this->routerError($prov),
             ]);
         }
 
@@ -959,15 +961,16 @@ class CustomerProfileController extends Controller
     }
 
     /**
-     * Last router error logged for a customer (for the suspend/activate response).
+     * Motivo del corte o la reconexión que ACABA de fallar.
+     *
+     * Antes se leía «el último log del cliente», de cualquier acción. Como cada
+     * acción reutiliza su fila abierta, el más nuevo podía ser el de la acción
+     * contraria: Tocaima (2026-12-07) vio «Failed to remove IP from suspended
+     * list» al SUSPENDER. El servicio sabe qué intentó y por qué falló.
      */
-    private function lastRouterError(int $customerId): string
+    private function routerError(RouterProvisioningService $prov): string
     {
-        $log = SuspensionActionLog::where('customer_id', $customerId)
-            ->latest('id')
-            ->first();
-
-        return $log?->error_message ?: 'desconocido';
+        return $prov->lastError() ?: 'el router no dio motivo.';
     }
 
     /**
@@ -1001,7 +1004,8 @@ class CustomerProfileController extends Controller
         // If router assigned, remove IP from block list via the provisioning
         // service so the attempt is recorded in suspension_action_logs.
         if ($customer->router_id && $customer->ip_user) {
-            $ok = app(RouterProvisioningService::class)->unsuspendCustomer(
+            $prov = app(RouterProvisioningService::class);
+            $ok   = $prov->unsuspendCustomer(
                 (int) $customer->user_id,
                 (int) $customer->router_id,
                 ['reason' => SuspensionActionLog::REASON_MANUAL]
@@ -1011,7 +1015,8 @@ class CustomerProfileController extends Controller
                 'success' => $ok,
                 'message' => $ok
                     ? 'Cliente activado correctamente.'
-                    : 'Cliente activado en BD pero error en router: ' . $this->lastRouterError($customer->user_id),
+                    : 'Quedó activo en ISPWatch, pero el router NO lo reconectó: el cliente sigue sin servicio. '
+                        . 'ISPWatch lo reintentará solo. Motivo: ' . $this->routerError($prov),
             ]);
         }
 
@@ -1277,7 +1282,7 @@ class CustomerProfileController extends Controller
 
                     $statusRouterResult = [
                         'success' => $ok,
-                        'message' => $ok ? 'OK' : $this->lastRouterError($customer->user_id),
+                        'message' => $ok ? 'OK' : $this->routerError($prov),
                     ];
                 } catch (\Throwable $e) {
                     \Log::warning('[CustomerProfile] Status router sync exception (non-blocking)', [

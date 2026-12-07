@@ -514,6 +514,19 @@ El corte automático por mora deja al cliente en **Suspendido**, igual que si lo
 mano. La diferencia es que del corte por mora el sistema **lo reconecta solo cuando paga**;
 del manual, no (ver [8.2](#82-qué-pasa-automáticamente-al-guardar)).
 
+**Si sale un aviso amarillo** (*«El router no aplicó el corte»* o *«El router no reconectó al
+cliente»*), el cambio quedó en ISPWatch pero **no en el router**: el suspendido sigue navegando, o el
+activado sigue sin servicio. ISPWatch lo reintenta solo, cada vez más espaciado y hasta 4 veces, y el aviso trae el **motivo** que
+dio el router. Los dos más comunes:
+
+| El aviso dice | Qué revisar |
+|---|---|
+| *Nadie respondió en esa dirección* | El firewall del router: debe haber una regla que acepte al central desde la red del túnel (comentario `ISPWatch-CORE-MGMT`). Si el router tuvo alguna vez otro tipo de túnel, esa regla puede haber quedado con la red vieja. Re-aplicar el script de *Activar Script* la deja bien |
+| *el router RECHAZÓ el usuario y la contraseña* | Que el usuario y la contraseña del router en ISPWatch sigan siendo los del equipo |
+
+Mientras no se arregle, el intento queda en **Acciones Masivas → Failover de Cortes / Sincronización RB**, con el mismo
+motivo y un botón para reintentar.
+
 **Cliente de un router RADIUS (AAA).** Ahí ISPWatch no escribe en el equipo: al suspender o
 activar, el estado cambia en ISPWatch y **tu servidor RADIUS es el que corta o reconecta**,
 leyéndolo por la API. El mensaje de confirmación lo dice. *No facturar a este cliente* no impide

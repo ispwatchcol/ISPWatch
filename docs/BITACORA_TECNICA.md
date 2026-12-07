@@ -4,7 +4,7 @@
 > relevante, módulos de negocio y trazabilidad entre componentes.
 > Documento pensado para mantenimiento a largo plazo: **si cambias código, actualiza aquí.**
 
-**Última actualización:** 2026-12-07 · Rama: `fix/vpn-transporte-l2tp-tocaima`
+**Última actualización:** 2026-12-07 · Rama: `fix/corte-muestra-error-real`
 
 Últimos bloques de trabajo, unificados en esta rama:
 
@@ -12603,3 +12603,67 @@ discrepar sobre si un túnel está caído.
 - `RouterOsDurationTest` (7).
 - `tests/Unit` (244) y `tests/Feature/Router` (69, 2 omitidas solo-PostgreSQL) en verde; el frontend
   compila. **La pantalla no se recorrió en navegador.**
+
+## 152. Tocaima no suspendía ni activaba, y el aviso mostraba el error de otra operación — 2026-12-07
+
+**Lo que vio el ISP.** Ya con Tocaima de vuelta en L2TP (§ 150), suspender a un cliente respondía en
+**verde**: *«Cliente suspendido — Cliente suspendido en BD pero error en router: Failed to remove IP
+from suspended list»*. Ese texto es el de una **reconexión**, no de un corte. Activar fallaba igual.
+
+**Tres fallas de ISPWatch, una encima de otra:**
+
+1. **El motivo real no llegaba a ninguna pantalla.** `RouterProvisioningService` escribía en
+   `suspension_action_logs.error_message` un genérico (`Failed to add IP to suspended list`) y el
+   texto real del CORE (`action timed out`, `authentication failure`…) solo iba al log del servidor.
+   El panel de failover (`MassActions.vue`) ya mostraba esa columna, pero lo único que había en ella
+   era el genérico.
+2. **El motivo que se mostraba era el de otra acción.** `CustomerProfileController::lastRouterError()`
+   leía «el log más reciente del cliente» sin filtrar por acción. `openLogFor()` reutiliza la fila
+   abierta de **cada** acción, así que un corte reintentado actualiza una fila vieja (id bajo) y la
+   más nueva es la de la reconexión fallida anterior. De ahí el «Failed to remove IP» al suspender.
+3. **Verde con `success: false`** (P-145): `Customers.vue` no miraba `success`.
+
+**Causa en el router (la más probable; confirmarla es una lectura en WinBox).** Los scripts de L2TP
+y de WireGuard crean la regla de entrada que deja pasar al CORE con **el mismo comentario**,
+`ISPWatch-CORE-MGMT`, y cada uno empieza con `remove [find comment="ISPWatch-CORE-MGMT"]`. En julio
+se aplicó en Tocaima el de WireGuard: borró las reglas de L2TP (`src-address=172.16.16.0/24`) y dejó
+las suyas (`172.18.16.0/24`). Al volver a L2TP, el CORE llega desde `172.16.16.1`, ninguna regla lo
+acepta y cae en el *drop* del propio router: el túnel figura arriba (lo levanta el router hacia el
+CORE) y toda gestión en sentido contrario expira. El script de WireGuard también reemplazó el
+*watchdog* `ISPWatch-VPN-Watchdog`, que ahora vigila `172.18.16.1` y reinicia una interfaz WireGuard.
+Queda anotado como P-148.
+
+**Qué cambió.**
+- `RouterProvisioningService` guarda en el log el motivo real: «No se pudo agregar la IP a la lista
+  de suspendidos. <lo que dijo el CORE>». Expone `lastError()`, el motivo del último intento **de esa
+  instancia**, también para los caminos que no abren log (router sin configurar, excepción antes de
+  tenerlo).
+- El controlador usa `lastError()`; `lastRouterError()` desapareció. El mensaje dice lo que pasa:
+  *«Quedó suspendido en ISPWatch, pero el router NO aplicó el corte: el cliente sigue navegando.
+  ISPWatch lo reintentará solo. Motivo: …»*. Lo mismo en `update()` (`status_router`).
+- `SuspensionManager` traduce el fallo de ssh-exec con `DetectsSshExecFailures`, como ya hacía la
+  carga de clientes: clave rechazada y fallo de conexión tienen cada uno su explicación; cualquier
+  otro error del router se deja tal cual.
+- El mensaje de **timeout** ya no culpa a la deriva de IP «como lo más probable»: el resolver la
+  corrige antes de marcar. Ahora manda a revisar primero el firewall de entrada (`ISPWatch-CORE-MGMT`
+  con la red del túnel correcto), luego la dirección y luego el servicio SSH.
+- `Customers.vue`: con `success === false`, aviso amarillo de 15 s con el motivo (cierra P-145).
+- `RouterPolicyInstallerService` se pide al contenedor en vez de `new`, para poder sustituirlo en
+  pruebas.
+
+**Sobre exponer el texto del router.** `BASE_DATOS.md` decía que `error_message` «no se expone al
+navegador». No era cierto: el panel de failover lo muestra y el corte manual ya lo devolvía. La regla
+que sí existe es la del § 72: **el flujo de cobro** (cajero) solo ve el desenlace normalizado, nunca
+el texto del equipo, y eso no cambia. El corte y la reconexión manuales son del permiso
+*Activar y Desactivar Clientes*, el mismo que ve los errores de carga al router, con IP y puerto. El
+texto no lleva usuario ni contraseña: el comando de ssh-exec no se incluye.
+
+**Pruebas.**
+- `ManualCutShowsRouterReasonTest` (3): con una fila de corte y una de reconexión más nueva abiertas
+  (el caso Tocaima), el corte fallido muestra el motivo del router y no «Failed to remove IP», lo
+  guarda en su fila y suma el intento; la reconexión, el caso inverso; el corte que entra sigue
+  diciendo éxito.
+- `SuspensionManagerRunErrorTest` (3): timeout → firewall; clave rechazada → «RECHAZÓ» con el puerto;
+  otro error → tal cual.
+- `CoreSshExecTest` (+1): el timeout no dice «Lo más probable» y revisa el firewall antes que la
+  dirección.
