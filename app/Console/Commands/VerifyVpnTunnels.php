@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Router;
 use App\Services\MikroTik\PppSecretManager;
 use App\Services\MikroTik\WireguardManager;
+use App\Support\RouterOsDuration;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -163,7 +164,7 @@ class VerifyVpnTunnels extends Command
             return $this->row($router, 'wireguard', (string) $router->wg_address, 'nunca hizo handshake', 'DOWN');
         }
 
-        $seconds = $this->parseRouterOsDuration($handshake);
+        $seconds = RouterOsDuration::toSeconds($handshake);
         $status  = ($seconds !== null && $seconds > $staleMinutes * 60) ? 'DOWN' : 'UP';
         $signal  = 'handshake hace ' . $handshake;
 
@@ -219,27 +220,6 @@ class VerifyVpnTunnels extends Command
             'signal'      => $signal,
             'status'      => $status,
         ];
-    }
-
-    /**
-     * Convierte una duración de RouterOS ("1m30s", "5h6m21s", "2d3h") a segundos.
-     * Devuelve null si el formato no se reconoce, y quien llama lo trata como
-     * "no puedo afirmar que esté caído" — preferimos callar antes que alertar en
-     * falso sobre un formato que no supimos leer.
-     */
-    private function parseRouterOsDuration(string $duration): ?int
-    {
-        if (!preg_match_all('/(\d+)([wdhms])/', $duration, $matches, PREG_SET_ORDER)) {
-            return null;
-        }
-
-        $units = ['w' => 604800, 'd' => 86400, 'h' => 3600, 'm' => 60, 's' => 1];
-        $total = 0;
-        foreach ($matches as $match) {
-            $total += ((int) $match[1]) * ($units[$match[2]] ?? 0);
-        }
-
-        return $total;
     }
 
     /** @param \Illuminate\Support\Collection<int,string> $lines */

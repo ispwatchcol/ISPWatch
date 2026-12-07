@@ -1077,6 +1077,25 @@ queman el enlace de forma permanente, incluso ante los dígitos correctos.
 > Nota de seguridad presente en el código: la variante `GET` de `test-secret-sync` exige
 > **el mismo permiso** que la `POST`; de lo contrario sería un bypass de autorización por método.
 
+### Transporte del túnel en `GET /api/routers/{router}` y `POST …/verify-vpn` (desde 1.8.0)
+
+`GET /api/routers/{router}` trae, además de la columna `vpn_transport`, el campo
+**`vpn_transport_effective`** (`l2tp` | `wireguard`): el túnel por el que ISPWatch gestiona el router
+de verdad. Pueden diferir: con `MIKROTIK_WIREGUARD_TRANSPORT` apagado (por defecto) es siempre
+`l2tp`. El listado `GET /api/routers` no lo incluye.
+
+`POST /api/routers/{router}/verify-vpn` verifica el transporte **efectivo** y responde:
+
+| Campo | Siempre | Descripción |
+|---|---|---|
+| `success`, `connected`, `message`, `assigned_ip` | sí | Como antes |
+| `transport` | sí | `l2tp` o `wireguard`: qué túnel se verificó |
+| `caller_id`, `uptime`, `duplicate_tunnels` | solo L2TP conectado | `duplicate_tunnels` lista solo sesiones **L2TP** desde la misma IP pública |
+| `last_handshake` | solo WireGuard | Último saludo del peer en el CORE (`1m20s`), o `null` si nunca saludó |
+| `leftover_l2tp` | solo WireGuard | `{address, caller_id}` si el router sigue discando también por L2TP; `null` si no |
+
+En WireGuard la respuesta **no** modifica `router.ip`: la dirección del overlay es fija.
+
 ### `POST`/`PUT /api/routers` — datos del equipo según el método de control
 
 `ip`, `user_rb`, `password_rb` y `firmware_version` dependen del método en que **queda** el

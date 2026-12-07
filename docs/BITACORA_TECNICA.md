@@ -345,6 +345,7 @@ ISPWatch/
 | `CollectTrafficHistory.php` | `traffic:collect` | Muestrea contadores WAN |
 | `PruneTrafficHistory.php` | `traffic:prune {--days=30}` | Poda muestras finas |
 | `VerifyVpnTunnels.php` | `vpn:verify-tunnels {--stale=15} {--no-mail}` | Salud del túnel por router: `last-handshake` en WireGuard, `/ppp active` en L2TP. Solo lee |
+| `CleanWireguardResidue.php` | `vpn:wireguard-residue {--apply} {--stale=60}` | Lista lo que ISPWatch dejó de WireGuard en el CORE; con `--apply` retira lo suyo sin uso (§ 151). Las reglas, en `App\Support\WireguardResidue` |
 | `MigrateBothSchemas.php` | `migrate:both` | **Aplica migraciones a `ispwatch_dev` y `public`** |
 | `SyncDevFromPublic.php` | `db:sync-dev` | Copia producción → desarrollo |
 | `FixSequences.php` | `db:fix-sequences` | Repara secuencias PostgreSQL |
@@ -12545,3 +12546,60 @@ RB*.
 - Si `olterra-demo-CORE_VIOTA` resulta ser L2TP, el choque es real y el aviso se va a seguir
   viendo: ese equipo tiene que dejar de usar L2TP contra este CORE. Es del lado del otro
   aplicativo.
+
+---
+
+## 151. *Verificar VPN* por transporte, el túnel en la ficha, retiro de `ISPWatch-WG` y un mensaje de SSH honesto — 2026-12-07
+
+Cierra P-146 y P-147, los dos que dejó abiertos el § 150. Va apilado sobre ese PR.
+
+**P-146.1 · *Verificar VPN* revisa el túnel que se usa.** `VpnService::verifyConnection()` ramifica
+por `usesWireguard()`, que es el transporte **efectivo**. En WireGuard lee el `last-handshake` del peer
+(`WireguardManager::peers()`, mismo umbral de 15 min que `vpn:verify-tunnels`), distingue «sin peer en
+el CORE», «nunca saludó» y «saludo viejo», y **no toca `router.ip`**: el overlay es fijo. Además mira
+`/ppp active`: si el router sigue discando por L2TP lo avisa, porque ese túnel no lo usa nadie y, con
+otro equipo detrás de la misma pública, se tumban entre sí. Es exactamente lo que se vio en Tocaima.
+Toda respuesta trae `transport`; la de WireGuard, `last_handshake` y `leftover_l2tp`. Las fuentes del
+CORE salen de dos métodos (`wireguard()`, `pppSessions()`) para poder sustituirlas en pruebas.
+
+**P-146.2 · El transporte en la ficha.** `GET /api/routers/{id}` agrega `vpn_transport_effective`
+(accesor del modelo, solo en `show()`: no va en `$appends`). `RouterEdit.vue` muestra «Túnel con el
+central: L2TP» junto a *Activar Script* y, si la columna dice otra cosa, un aviso en naranja. El rótulo
+del script también sigue al transporte efectivo (`VPN-L2TP-Client.rsc` / `VPN-WireGuard-Client.rsc`).
+
+**P-146.3 · `vpn:wireguard-residue`.** En julio ISPWatch creó en el CORE la interfaz `ISPWatch-WG`, una
+dirección `172.18.<tenant>.1/24` por tenant y un peer por router. El CORE es compartido y su WireGuard es
+de otro aplicativo, así que las reglas (`App\Support\WireguardResidue`, puro) se equivocan siempre hacia
+«dejarlo»:
+- Solo es de ISPWatch lo que lleva su marca: la interfaz por nombre, las direcciones con comentario
+  `ISPWatch WG tenant N` sobre ella y los peers `ISPWatch - <nombre> (router N)` sobre ella. Lo de otra
+  interfaz ni se mira.
+- Un peer de ISPWatch que saludó hace menos de `--stale` minutos (60 por defecto), o cuyo saludo no se
+  pudo leer, se deja: alguien disca por él.
+- La interfaz y sus direcciones se retiran solo si no les queda ningún peer ni dirección ajenos o en uso.
+
+Sin `--apply` solo lista. Con `--apply` borra en orden peers → direcciones → interfaz, y se niega si
+`MIKROTIK_WIREGUARD_TRANSPORT` está encendido. No toca la base. **No se corrió contra producción**:
+correrlo y decidir el `--apply` le toca a quien opera el CORE.
+
+**P-147 · El mensaje de SSH.** Ante `<connection failed>` ya no dice «TCP reset… casi siempre es el
+PUERTO». RouterOS no dice por qué falló y el número entre paréntesis no significa nada documentado. El
+mensaje lo reconoce y manda a revisar en orden: (1) que la IP sea la de **este** router, con
+`/ppp active print`, que es lo que de verdad falló en Tocaima; (2) el puerto; (3) el `available from`.
+
+**De paso.** La lectura de duraciones de RouterOS (`1m30s`, `2d3h`) salió de `VerifyVpnTunnels` a
+`App\Support\RouterOsDuration`, para que la verificación, `vpn:verify-tunnels` y el retiro no puedan
+discrepar sobre si un túnel está caído.
+
+**Pruebas.**
+- `VerifyVpnByTransportTest` (6): saludo reciente = activo; saludo viejo = caído; sin peer; el caso
+  Tocaima (WireGuard + L2TP sobrante: avisa y no pisa la IP); con WireGuard apagado verifica L2TP y
+  corrige la IP; `GET /api/routers/{id}` trae `vpn_transport_effective`.
+- `WireguardResiduePlanTest` (7) y `CleanWireguardResidueTest` (4): retira lo suyo sin uso; un peer en
+  uso, un peer ajeno o una dirección ajena retienen la interfaz; otras interfaces no se miran; un saludo
+  ilegible no se da por sin uso; sin `--apply` no borra; con `--apply` borra en orden; con WireGuard
+  encendido o el CORE caído no toca nada.
+- `CoreSshExecTest` (+1): el mensaje no afirma el reset y revisa la dirección antes que el puerto.
+- `RouterOsDurationTest` (7).
+- `tests/Unit` (244) y `tests/Feature/Router` (69, 2 omitidas solo-PostgreSQL) en verde; el frontend
+  compila. **La pantalla no se recorrió en navegador.**

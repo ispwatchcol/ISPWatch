@@ -195,6 +195,22 @@
                   <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
                 </div>
               </label>
+
+              <!-- Por qué túnel lo gestiona ISPWatch de verdad (P-146) -->
+              <span class="ml-6 text-sm text-gray-600 dark:text-gray-300" data-testid="vpn-transport">
+                Túnel con el central:
+                <strong>{{ transportLabel(vpnTransport.effective) }}</strong>
+              </span>
+            </div>
+
+            <div
+              v-if="vpnTransport.stored !== vpnTransport.effective"
+              class="col-span-2 mb-4 -mt-2 text-sm text-amber-600 dark:text-amber-400"
+              data-testid="vpn-transport-mismatch"
+            >
+              La ficha de este router dice {{ transportLabel(vpnTransport.stored) }}, pero ISPWatch lo
+              gestiona por {{ transportLabel(vpnTransport.effective) }}: el túnel WireGuard está
+              apagado en ISPWatch.
             </div>
 
             <!-- MINI TERMINAL -->
@@ -208,7 +224,7 @@
                       <div class="w-3 h-3 rounded-full bg-yellow-500"></div>
                       <div class="w-3 h-3 rounded-full bg-green-500"></div>
                     </div>
-                    <span class="text-xs text-gray-400 ml-2">VPN-L2TP-Client.rsc</span>
+                    <span class="text-xs text-gray-400 ml-2">{{ vpnTransport.effective === 'wireguard' ? 'VPN-WireGuard-Client.rsc' : 'VPN-L2TP-Client.rsc' }}</span>
                   </div>
                   
                   <!-- Copy Button -->
@@ -642,6 +658,11 @@ const copied = ref(false)
 const verifyingConnection = ref(false)
 const connectionStatus = ref(null)
 
+// Transporte del túnel con el CORE: lo que dice la ficha y lo que ISPWatch usa
+// de verdad. Pueden diferir (WireGuard apagado en ISPWatch, P-146).
+const vpnTransport = reactive({ stored: 'l2tp', effective: 'l2tp' })
+const transportLabel = (transport) => (transport === 'wireguard' ? 'WireGuard' : 'L2TP')
+
 /* ============================
    FUNCIONES DE LIMPIEZA (Billing)
 ============================ */
@@ -809,6 +830,9 @@ const loadRouterData = async () => {
     form.pppoe_limit_mode = data.pppoe_limit_mode || 'dynamic'
 
     form.radius = !!data.radius
+
+    vpnTransport.stored = data.vpn_transport === 'wireguard' ? 'wireguard' : 'l2tp'
+    vpnTransport.effective = data.vpn_transport_effective === 'wireguard' ? 'wireguard' : 'l2tp'
 
     // Normalizar: el método de control es excluyente. Si por datos legados
     // hubiera más de uno activo, conservar solo el primero por prioridad.

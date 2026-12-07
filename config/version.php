@@ -32,7 +32,7 @@
 
 return [
 
-    'number' => '1.7.3',
+    'number' => '1.8.0',
 
     /*
     | Fecha de publicación de `number`. Es lo que la pantalla de Sistema muestra

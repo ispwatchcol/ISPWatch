@@ -3,8 +3,10 @@
 namespace App\Services;
 
 use App\Models\Router;
+use App\Services\MikroTik\PppSecretManager;
 use App\Services\MikroTik\SshTunnelManager;
 use App\Services\MikroTik\WireguardManager;
+use App\Support\RouterOsDuration;
 use Illuminate\Support\Facades\Log;
 
 class VpnService
@@ -540,6 +542,14 @@ SCRIPT;
     // ==============================
     public function verifyConnection(Router $router): array
     {
+        // Se verifica el túnel que ISPWatch USA, no el que diga la columna. Antes
+        // esto miraba siempre /ppp active: con un router WireGuard daba «VPN
+        // ACTIVA» por un l2tp-client sobrante aunque el camino real estuviera
+        // muerto, y encima le pisaba router.ip con la dirección L2TP (P-146).
+        if ($router->usesWireguard()) {
+            return $this->verifyWireguardConnection($router);
+        }
+
         // Usar el usuario VPN guardado en BD, o generar el legacy si no existe
         $vpnUsername = $router->vpn_username;
         if (empty($vpnUsername)) {
@@ -552,8 +562,7 @@ SCRIPT;
         ]);
 
         try {
-            $sshService = new MikroTikSshService();
-            $result = $sshService->isVpnConnected($vpnUsername);
+            $result = $this->pppSessions()->isVpnConnected($vpnUsername);
 
             if ($result['connected']) {
                 $assignedIp = $result['assigned_ip'] ?? null;
@@ -588,6 +597,7 @@ SCRIPT;
                 return [
                     'success' => true,
                     'connected' => true,
+                    'transport' => Router::TRANSPORT_L2TP,
                     // "Conectada" a secas era engañoso con dos túneles peleándose:
                     // el estado momentáneo es correcto y la gestión igual no funciona.
                     'message' => empty($duplicates)
@@ -612,6 +622,7 @@ SCRIPT;
                 return [
                     'success' => true,
                     'connected' => false,
+                    'transport' => Router::TRANSPORT_L2TP,
                     'message' => '❌ VPN CAÍDA (no existe sesión PPP activa)',
                     'assigned_ip' => null,
                 ];
@@ -625,6 +636,121 @@ SCRIPT;
             return $this->error('Error inesperado al consultar la API Mikrotik (SSH): ' . $e->getMessage());
         }
     }
+
+    /**
+     * Minutos sin saludo tras los que un peer WireGuard se da por caído. El
+     * mismo umbral que usa `vpn:verify-tunnels` por defecto: un peer sano
+     * renueva cada ~2 min por el persistent-keepalive de 25 s.
+     */
+    public const WG_HANDSHAKE_STALE_MINUTES = 15;
+
+    /**
+     * Salud de un router WireGuard: el `last-handshake` de su peer en el CORE.
+     *
+     * No toca router.ip: en WireGuard la dirección del overlay es fija
+     * (`wg_address`) y no hay nada que corregir. Además mira si el router sigue
+     * discando también por L2TP: ese túnel ya no lo usa nadie y, si otro equipo
+     * entra por L2TP desde la misma pública, se tumban entre sí.
+     */
+    protected function verifyWireguardConnection(Router $router): array
+    {
+        $address = trim((string) ($router->wg_address ?: $router->ip));
+
+        try {
+            $result = $this->wireguard()->peers();
+        } catch (\Throwable $e) {
+            Log::error('[VPN] Excepción leyendo peers WireGuard', ['router_id' => $router->id, 'error' => $e->getMessage()]);
+            $result = ['success' => false, 'message' => $e->getMessage()];
+        }
+
+        if (!($result['success'] ?? false)) {
+            return $this->error('No se pudo leer los peers WireGuard del CORE: ' . ($result['message'] ?? 'error desconocido'))
+                + ['transport' => Router::TRANSPORT_WIREGUARD];
+        }
+
+        $peer      = ($result['peers'] ?? [])[$this->wireguard()->peerComment($router)] ?? null;
+        $handshake = trim((string) ($peer['last-handshake'] ?? ''));
+        $seconds   = $handshake !== '' ? RouterOsDuration::toSeconds($handshake) : null;
+
+        if (!$peer) {
+            $connected = false;
+            $message   = '❌ VPN CAÍDA (WireGuard): el CORE no tiene registrado el peer de este router. Genera de nuevo el script VPN y aplícalo en el equipo.';
+        } elseif ($handshake === '') {
+            $connected = false;
+            $message   = '❌ VPN CAÍDA (WireGuard): el router nunca saludó al CORE. Revisa que el script se haya aplicado en el equipo.';
+        } elseif ($seconds !== null && $seconds > self::WG_HANDSHAKE_STALE_MINUTES * 60) {
+            $connected = false;
+            $message   = "❌ VPN CAÍDA (WireGuard): el último saludo del router fue hace {$handshake}.";
+        } else {
+            // Formato ilegible = no podemos afirmar que esté caído (igual que
+            // vpn:verify-tunnels): se reporta lo que dijo el CORE, sin juicio.
+            $connected = true;
+            $message   = "✅ VPN ACTIVA (WireGuard · último saludo hace {$handshake})";
+        }
+
+        $leftover = $this->leftoverL2tpSession($router);
+        if ($leftover) {
+            $message .= ' ⚠️ Además, este router sigue conectado por L2TP'
+                . ($leftover['address'] ? " ({$leftover['address']})" : '')
+                . '. ISPWatch no usa ese túnel: quítale el l2tp-client «ISPWatch-VPN-CORE». '
+                . 'Si otro equipo entra por L2TP desde su misma IP pública, se tumban entre sí.';
+        }
+
+        return [
+            'success'        => true,
+            'connected'      => $connected,
+            'transport'      => Router::TRANSPORT_WIREGUARD,
+            'message'        => $message,
+            'assigned_ip'    => $address !== '' ? $address : null,
+            'last_handshake' => $handshake !== '' ? $handshake : null,
+            'leftover_l2tp'  => $leftover,
+            'user_rb'        => $router->user_rb,
+        ];
+    }
+
+    /**
+     * Sesión L2TP que un router WireGuard todavía mantiene abierta, o null.
+     * Best-effort: si no se puede leer /ppp active, se calla (no es el
+     * diagnóstico principal y no debe tapar el estado del WireGuard).
+     *
+     * @return array{address: ?string, caller_id: ?string}|null
+     */
+    private function leftoverL2tpSession(Router $router): ?array
+    {
+        $vpnUsername = trim((string) $router->vpn_username);
+        if ($vpnUsername === '') {
+            return null;
+        }
+
+        try {
+            $result = $this->pppSessions()->isVpnConnected($vpnUsername);
+        } catch (\Throwable $e) {
+            return null;
+        }
+
+        if (!($result['connected'] ?? false)) {
+            return null;
+        }
+
+        return [
+            'address'   => $result['assigned_ip'] ?? null,
+            'caller_id' => $result['caller_id'] ?? null,
+        ];
+    }
+
+    /** Sesiones PPP del CORE. Método propio para poder sustituirlo en pruebas. */
+    protected function pppSessions(): PppSecretManager
+    {
+        return new PppSecretManager();
+    }
+
+    /** Lado CORE de WireGuard. Método propio para poder sustituirlo en pruebas. */
+    protected function wireguard(): WireguardManager
+    {
+        return $this->wireguardManager ??= new WireguardManager();
+    }
+
+    private ?WireguardManager $wireguardManager = null;
 
     // ==============================
     // SYNC CREDENTIALS TO CORE

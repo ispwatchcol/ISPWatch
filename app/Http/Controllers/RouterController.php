@@ -99,7 +99,9 @@ class RouterController extends Controller
     public function show(Router $router)
     {
         // Include the linked billing config (frontend edit form reads `billing`).
-        return response()->json($router->load('billing'));
+        // `vpn_transport_effective`: el túnel que ISPWatch usa de verdad, que puede
+        // no coincidir con la columna `vpn_transport` (P-146).
+        return response()->json($router->load('billing')->append('vpn_transport_effective'));
     }
 
     /**

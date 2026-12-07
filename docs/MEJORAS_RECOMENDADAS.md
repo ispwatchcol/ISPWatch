@@ -3258,7 +3258,15 @@ en RADIUS (§ 149), donde no aplica: ahí `success` es siempre `true`.
 **Recomendación.** En `Customers.vue`, `success === false` ⇒ aviso de advertencia con el
 mensaje del servidor. No hace falta tocar el backend.
 
-### 📋 P-146 · Lo que hay que resolver antes de volver a encender WireGuard
+### ✅ P-146 · Lo que hay que resolver antes de volver a encender WireGuard — **resuelta 2026-12-07**
+
+> **Resuelta** (bitácora § 151). (1) *Verificar VPN* revisa el transporte efectivo: en WireGuard lee
+> el `last-handshake` del peer, no toca `router.ip` y avisa si el router sigue discando también por
+> L2TP. (2) La ficha del router muestra «Túnel con el central» y avisa cuando la columna y lo que
+> usa ISPWatch no coinciden (`vpn_transport_effective` en `GET /api/routers/{id}`). (3)
+> `php artisan vpn:wireguard-residue` lista lo que ISPWatch dejó en el CORE y, solo con `--apply`,
+> retira lo suyo sin uso; nunca toca lo que no lleva su marca. **Correrlo y decidir el `--apply`
+> le toca al operador del CORE.**
 
 El 2026-12-07 WireGuard quedó apagado en ISPWatch (§ 150): en el CORE es de otro aplicativo
 (Olterra). El código se conservó, pero tiene tres huecos que el caso de Tocaima destapó y que
@@ -3275,7 +3283,11 @@ hay que cerrar antes de `MIKROTIK_WIREGUARD_TRANSPORT=true`:
    (UDP 13231, `172.18.<tenant>.1/24`) y un peer por router. En un CORE cuyo WireGuard es de
    otro aplicativo, hay que decidir si se quitan, a mano, en el CORE. ISPWatch ya no los toca.
 
-### 📋 P-147 · El fallo de SSH dice «TCP reset» sin haberlo visto
+### ✅ P-147 · El fallo de SSH dice «TCP reset» sin haberlo visto — **resuelta 2026-12-07**
+
+> **Resuelta** (bitácora § 151). Ante `<connection failed>` el mensaje dice que RouterOS no explica
+> la causa y manda a revisar, en orden: la dirección (`/ppp active print`), el puerto y el
+> `available from`.
 
 `DetectsSshExecFailures::sshExecConnectionFailureMessage()` trata todo lo que no sea
 `action timed out` como «Algo respondió y rechazó la conexión (TCP reset)… casi siempre es el
@@ -3472,8 +3484,8 @@ de causas «¿es esta la dirección correcta del router?».
 | **P-143** | El campo «Failover» del router se guarda y nada lo usa | El formulario promete una función que no existe | 🟢 Baja | 📋 Pendiente · quitar el campo o implementarlo |
 | **P-144** | «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1 | Quien escribe 0 cree haber configurado otra cosa | 🟢 Baja | 📋 Pendiente · `min=1` en el campo y en la validación |
 | **P-145** | Suspender/Activar muestra aviso verde aunque el router no haya aplicado el cambio (`success: false` ignorado en `Customers.vue`) | El operador cree que cortó y el cliente sigue navegando hasta el reconciliador | 🟡 Media | 📋 Pendiente · aviso de advertencia cuando `success === false` |
-| **P-146** | WireGuard apagado (§ 150) con tres huecos sin cerrar: «Verificar VPN» solo mira L2TP, el transporte no se ve en pantalla, objetos `ISPWatch-WG` en el CORE | Si alguien lo reenciende, se repite lo de Tocaima | 🟡 Media | 📋 Pendiente · cerrar los tres antes de `MIKROTIK_WIREGUARD_TRANSPORT=true` |
-| **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | 📋 Pendiente · no afirmar el reset |
+| **P-146** | WireGuard apagado (§ 150) con tres huecos sin cerrar: «Verificar VPN» solo mira L2TP, el transporte no se ve en pantalla, objetos `ISPWatch-WG` en el CORE | Si alguien lo reenciende, se repite lo de Tocaima | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 151): verificación por transporte, transporte en la ficha y `vpn:wireguard-residue` |
+| **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | ✅ Resuelta 2026-12-07 (§ 151): no afirma el reset y revisa primero la dirección |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

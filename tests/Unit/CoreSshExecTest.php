@@ -114,6 +114,28 @@ class CoreSshExecTest extends TestCase
     }
 
     /**
+     * P-147 · Tocaima, 2026-12-07: `<connection failed> 172.18.16.2:22 (47)`.
+     * El mensaje decía «TCP reset… casi siempre es el PUERTO», y la causa era
+     * otra: ISPWatch marcaba a una dirección que no era la de ese router.
+     * RouterOS no dice por qué falló, así que el mensaje no puede afirmarlo, y
+     * lo primero que manda a revisar es la dirección.
+     */
+    public function test_connection_failed_does_not_claim_a_reset_and_checks_the_address_first(): void
+    {
+        $msg = $this->subject->connMsg('172.18.16.2', 'failure: closing connection: <connection failed> 172.18.16.2:22 (47)', null);
+
+        $this->assertStringNotContainsString('TCP reset', $msg);
+        $this->assertStringNotContainsString('Casi siempre', $msg);
+        $this->assertStringContainsString('RouterOS no dice por qué', $msg);
+
+        $address = strpos($msg, '/ppp active print');
+        $port    = strpos($msg, 'PUERTO');
+        $this->assertNotFalse($address);
+        $this->assertNotFalse($port);
+        $this->assertLessThan($port, $address, 'La dirección se revisa antes que el puerto.');
+    }
+
+    /**
      * El caso que reportó el ISP: el CORE abre la sesión y el router rechaza la
      * clave. No es un fallo de conexión —el TCP se estableció— ni un fallo de
      * comando, porque en el router no se ejecutó nada.

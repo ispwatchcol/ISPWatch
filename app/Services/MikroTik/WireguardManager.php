@@ -267,6 +267,65 @@ class WireguardManager
         return 'ISPWatch - ' . $router->name . ' (router ' . $router->id . ')';
     }
 
+    // ─── Inventario y retiro de lo que ISPWatch dejó en el CORE (P-146) ──────
+    //
+    // WireGuard está apagado en ISPWatch: en el CORE es de otro aplicativo. Lo
+    // que ISPWatch creó en julio (la interfaz, una dirección por tenant y un
+    // peer por router) sigue ahí. Estos métodos solo leen el CORE en crudo y
+    // borran por `.id`; QUÉ se borra lo decide App\Support\WireguardResidue,
+    // que es puro y está probado sin CORE.
+
+    /**
+     * Lo que hay en el CORE relacionado con WireGuard, sin filtrar ni indexar
+     * (a diferencia de peers(), que indexa por comentario y pierde el `.id`).
+     *
+     * @return array{success: bool, interfaces?: array<int, array<string, mixed>>, peers?: array<int, array<string, mixed>>, addresses?: array<int, array<string, mixed>>, message?: string}
+     */
+    public function coreInventory(): array
+    {
+        return $this->withCore(function ($api, $sock) {
+            $api->sendCommand($sock, '/interface/wireguard/print');
+            $interfaces = $api->readAllRecords($sock, 8000);
+
+            $api->sendCommand($sock, '/interface/wireguard/peers/print');
+            $peers = $api->readAllRecords($sock, 12000);
+
+            $api->sendCommand($sock, '/ip/address/print');
+            $addresses = $api->readAllRecords($sock, 8000);
+
+            return [
+                'success'    => true,
+                'interfaces' => $interfaces,
+                'peers'      => $peers,
+                'addresses'  => $addresses,
+            ];
+        });
+    }
+
+    /**
+     * Borra del CORE un objeto por su `.id`.
+     *
+     * @param 'peer'|'address'|'interface' $kind
+     */
+    public function removeCoreObject(string $kind, string $id): array
+    {
+        $path = match ($kind) {
+            'peer'      => '/interface/wireguard/peers/remove',
+            'address'   => '/ip/address/remove',
+            'interface' => '/interface/wireguard/remove',
+        };
+
+        return $this->withCore(function ($api, $sock) use ($path, $id) {
+            $api->sendCommand($sock, $path, ['=.id=' . $id]);
+            $res = $api->readAllRecordsWithStatus($sock, 4000);
+            if (!empty($res['trap'])) {
+                return ['success' => false, 'message' => $res['trap']];
+            }
+
+            return ['success' => true];
+        });
+    }
+
     /**
      * Abre la API del CORE, ejecuta y cierra siempre. Cualquier fallo se
      * devuelve como array en vez de propagar: el provisioning nunca debe

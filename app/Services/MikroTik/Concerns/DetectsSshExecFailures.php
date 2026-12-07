@@ -123,25 +123,33 @@ trait DetectsSshExecFailures
         $port = ($clientSshPort && $clientSshPort > 0) ? $clientSshPort : 22;
 
         // "action timed out" = the TCP connect never completed (nobody answered
-        // at all). "<connection failed>"/refused = something answered with a
-        // reset. Those point at different fixes, so say which one happened.
+        // at all). "<connection failed>" only says it failed: RouterOS does not
+        // say why, and the number in brackets (12, 47, 101, 140 seen in real
+        // cases) has no documented meaning. It used to be reported as a "TCP
+        // reset… casi siempre es el PUERTO"; in Tocaima (2026-12-07, P-147) the
+        // real cause was that ISPWatch was dialling an address that wasn't this
+        // router's. So: no claim we can't back, and the address check goes first.
         $timedOut = (bool) preg_match('/action timed out|connection timed out/i', $output);
 
         $cause = $timedOut
             ? 'Nadie respondió en esa dirección (la conexión TCP expiró). Lo más probable es que la IP overlay '
                 . 'del router haya cambiado: el secret L2TP del CORE no fija `remote-address`, así que el pool '
                 . 'le asigna otra IP al reconectar y la IP guardada en ISPWatch queda obsoleta. '
-                . 'Verifica en el CORE con `/ppp active print` cuál es la dirección real de este router.'
-            : 'Algo respondió y rechazó la conexión (TCP reset). Casi siempre es el PUERTO: RouterOS marca '
-                . 'ssh-exec al 22 por defecto y muchos routers sirven SSH en otro puerto. Revisa `/ip service print` '
-                . 'en el router cliente y carga ese puerto en el campo "Puerto SSH" del router en ISPWatch.';
+                . 'Verifica en el CORE con `/ppp active print` cuál es la dirección real de este router. '
+                . 'Comprueba también que el servicio SSH esté habilitado (/ip service) y que su `available from` '
+                . 'permita la IP overlay del CORE.'
+            : 'La conexión falló sin llegar a abrirse, y RouterOS no dice por qué. Revisa en este orden: '
+                . '(1) Que esa sea la dirección de ESTE router: en el CORE, `/ppp active print` debe mostrar su '
+                . 'sesión con esa IP. Si figura con otra, o la IP es de un túnel que ISPWatch no usa, el CORE está '
+                . 'marcando a otro sitio. '
+                . '(2) El PUERTO: ssh-exec marca al 22 por defecto y algunos routers sirven SSH en otro. Revisa '
+                . '`/ip service print` en el router y carga ese puerto en el campo "Puerto SSH" del router en ISPWatch. '
+                . '(3) Que el servicio SSH esté habilitado y que su `available from` permita la IP overlay del CORE.';
 
         return 'No se pudo abrir SSH al router ' . $clientIp . ':' . $port . ' desde el CORE. '
             . 'El túnel VPN puede figurar activo, pero eso solo prueba que el router alcanza al CORE; '
             . 'aquí falló la dirección inversa: el CORE no logró abrir SSH hacia el router. '
             . $cause . ' '
-            . 'Comprueba también que el servicio SSH esté habilitado (/ip service) y que su `available from` '
-            . 'permita la IP overlay del CORE. '
             . 'NO es un problema del plan/perfil, ni de las credenciales, ni de la API. '
             . 'Detalle del router: ' . $output;
     }
