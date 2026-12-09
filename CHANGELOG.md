@@ -17,6 +17,25 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.9.0] — 2026-12-09
+
+Registrar un pago ya no se queda esperando al router. Detalle en la bitácora técnica, sección 153.
+
+### Añadido
+
+- **«Pago registrado · Reconexión en curso».** Si el router del cliente no contesta en unos 20
+  segundos, el pago queda guardado y la reconexión sigue sola. Con **Consultar estado** se ve cómo
+  va, sin recargar.
+- **«Reconexión pendiente» en la lista y en la ficha** del cliente que pagó y cuyo router todavía
+  no confirma, en vez de un *Activo* a secas. La lista se puede filtrar por ese estado.
+- **Aviso en Acciones masivas** cuando a un cliente que pagó se le agotaron los reintentos.
+
+### Corregido
+
+- **Se acabó el error de tiempo agotado al cobrar** con un router lento.
+- **Las reconexiones pendientes se reintentan cada pocos minutos**, no cada hora.
+- **Nunca dos reconexiones a la vez** sobre el mismo cliente, se pidan desde donde se pidan.
+
 ## [1.8.1] — 2026-12-07
 
 Suspender y activar dicen la verdad cuando el router no aplica el cambio. Detalle en la bitácora
