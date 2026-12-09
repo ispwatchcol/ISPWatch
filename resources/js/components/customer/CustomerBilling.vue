@@ -132,7 +132,28 @@
       Nunca muestra IP, credenciales ni el error crudo del equipo.
     -->
     <Transition name="slide-down">
-      <div v-if="pendingReconnection"
+      <!-- En curso (KAN-128): el sistema la está terminando solo. Ámbar, sin
+           pedirle nada a nadie; el rojo queda para lo que sí pide acción. -->
+      <div v-if="pendingReconnection?.in_progress"
+        data-testid="billing-reconnection-progress"
+        class="flex items-start gap-4 bg-amber-50 dark:bg-amber-900/20 border-2 border-amber-300 dark:border-amber-700 rounded-2xl px-5 py-4"
+        role="status">
+        <div class="shrink-0 w-10 h-10 bg-amber-100 dark:bg-amber-800 rounded-xl flex items-center justify-center text-amber-600 dark:text-amber-300 text-xl">
+          ⏳
+        </div>
+        <div class="flex-1">
+          <p class="font-semibold text-amber-800 dark:text-amber-200">Reconexión pendiente — en curso</p>
+          <p class="text-sm text-amber-700 dark:text-amber-300 mt-0.5">{{ pendingReconnection.message }}</p>
+          <button type="button"
+            class="mt-3 px-4 py-2 rounded-xl text-sm font-medium bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed"
+            :disabled="loading"
+            @click="fetchData">
+            Consultar estado
+          </button>
+        </div>
+      </div>
+
+      <div v-else-if="pendingReconnection"
         class="flex items-start gap-4 bg-red-50 dark:bg-red-900/20 border-2 border-red-300 dark:border-red-700 rounded-2xl px-5 py-4"
         role="alert">
         <div class="shrink-0 w-10 h-10 bg-red-100 dark:bg-red-800 rounded-xl flex items-center justify-center text-red-600 dark:text-red-300 text-xl">
@@ -144,6 +165,9 @@
           </p>
           <p class="text-sm text-red-700 dark:text-red-300 mt-0.5">
             {{ pendingReconnection.message }}
+          </p>
+          <p v-if="pendingReconnection.needs_manual" class="text-sm text-red-700 dark:text-red-300 mt-1">
+            Se agotaron los reintentos automáticos: no se va a reconectar solo.
           </p>
           <p v-if="pendingReconnection.action" class="text-sm text-red-700 dark:text-red-300 mt-1 font-medium">
             {{ pendingReconnection.action }}
@@ -707,7 +731,9 @@ const submitPayment = async () => {
     // El toast es el aviso del momento; el que sostiene el caso es el banner de
     // arriba, que fetchData() deja puesto mientras el problema siga abierto.
     const r = res?.data?.reactivation
-    if (r?.pending) {
+    if (r?.in_progress) {
+      emit('notify', { type: 'warning', title: 'Pago registrado · Reconexión en curso', message: r.message })
+    } else if (r?.pending) {
       emit('notify', {
         type: 'error',
         title: 'Pago registrado — el servicio NO quedó reactivado',

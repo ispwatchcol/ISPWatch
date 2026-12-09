@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import billingService from '@/services/billing'
 import api, { apiClient } from '@/services/api'
 import ConfirmModal from '@/components/ui/ConfirmModal.vue'
@@ -136,7 +136,11 @@ const reactivation = computed(() => successInfo.value?.reactivation ?? null)
 // levantó el corte en la BD: el cliente puede figurar activo en el sistema y
 // seguir sin servicio porque nadie tocó el equipo. Confundir esas dos cosas es
 // lo que hacía que un cliente sin router asignado viera el aviso verde.
-const reconnectionPending = computed(() => reactivation.value?.pending === true)
+const reconnectionPending = computed(() => reactivation.value?.pending === true && !reconnectionInProgress.value)
+
+// El router no contestó a tiempo y la reconexión sigue sola (KAN-128). También
+// es «pendiente», pero no pide hacer nada: no se pinta de rojo.
+const reconnectionInProgress = computed(() => reactivation.value?.in_progress === true)
 
 // Éxito real: el equipo confirmó. Cualquier otra cosa no se pinta de verde.
 const reconnectionOk = computed(() => reactivation.value?.router_ok === true)
@@ -150,15 +154,65 @@ const reactivationClasses = computed(() => {
     return 'bg-amber-50 dark:bg-amber-900/20 border-amber-200 dark:border-amber-700 text-amber-800 dark:text-amber-300'
 })
 
-const reactivationIcon = computed(() =>
-    reconnectionOk.value ? 'bi-wifi' : 'bi-exclamation-triangle-fill'
-)
+const reactivationIcon = computed(() => {
+    if (reconnectionOk.value) return 'bi-wifi'
+    return reconnectionInProgress.value ? 'bi-arrow-repeat' : 'bi-exclamation-triangle-fill'
+})
+
+// ── Reconexión en curso: consultar cómo va ───────────────────────────
+// Pregunta sola cada 20 s durante 10 minutos, y con el botón cuando se quiera.
+// Sólo lee: no vuelve a hablar con el router ni registra nada.
+const CHECK_EVERY_MS = 20_000
+const CHECK_FOR_MS   = 10 * 60_000
+const checking       = ref(false)
+const checkError     = ref('')
+let checkTimer = null
+let checkUntil = 0
+
+const stopChecking = () => {
+    clearInterval(checkTimer)
+    checkTimer = null
+}
+
+const checkReconnection = async () => {
+    const paymentId = successInfo.value?.id
+    if (!paymentId || checking.value) return
+
+    checking.value = true
+    checkError.value = ''
+    try {
+        const { data } = await billingService.getPaymentReconnection(paymentId)
+        // Mientras llegaba la respuesta pudo empezar otro pago.
+        if (successInfo.value?.id !== paymentId) return
+        successInfo.value.reactivation = data
+        if (!data.in_progress) getBalance()
+    } catch (e) {
+        checkError.value = 'No se pudo consultar el estado. Inténtalo de nuevo.'
+    } finally {
+        checking.value = false
+    }
+}
+
+watch(() => reconnectionInProgress.value && successInfo.value?.id, (watching) => {
+    stopChecking()
+    checkError.value = ''
+    if (!watching) return
+
+    checkUntil = Date.now() + CHECK_FOR_MS
+    checkTimer = setInterval(() => {
+        if (Date.now() > checkUntil) return stopChecking()
+        checkReconnection()
+    }, CHECK_EVERY_MS)
+})
+
+onBeforeUnmount(stopChecking)
 
 // ── Reintento de reconexión ──────────────────────────────────────────
 // El botón sólo aparece si el BACKEND dice que este usuario puede (can_retry).
 // Esconderlo en el front no protege nada; la puerta está en el endpoint, que
 // exige `execute_mass_actions`. Esto es sólo no ofrecer lo que no se puede.
-const canRetryReconnection = computed(() => reactivation.value?.can_retry === true)
+// Con la reconexión en curso no se ofrece: la está terminando el sistema.
+const canRetryReconnection = computed(() => reactivation.value?.can_retry === true && !reconnectionInProgress.value)
 const retrying   = ref(false)
 const retryDone  = ref(null)   // { ok: bool, message: string }
 
@@ -532,7 +586,9 @@ onMounted(() => {
                                 </p>
                             </div>
                             <div v-else>
-                                <h4 class="font-medium text-emerald-800 dark:text-emerald-400 text-lg">Pago Registrado</h4>
+                                <h4 class="font-medium text-emerald-800 dark:text-emerald-400 text-lg">
+                                    {{ reconnectionInProgress ? 'Pago registrado · Reconexión en curso' : 'Pago Registrado' }}
+                                </h4>
                                 <p class="text-emerald-700 dark:text-emerald-500 text-sm">Se aplicó abono a {{ successInfo.allocations?.length }} facturas.</p>
                             </div>
                         </div>
@@ -550,6 +606,7 @@ onMounted(() => {
                         <div v-if="reactivation?.was_suspended"
                             class="mt-4 rounded-2xl px-4 py-3 border"
                             :class="reactivationClasses"
+                            data-testid="payment-reconnection"
                             role="alert"
                             :aria-live="reconnectionPending ? 'assertive' : 'polite'">
                             <div class="flex items-start gap-3">
@@ -558,11 +615,25 @@ onMounted(() => {
                                     <p v-if="reconnectionPending" class="text-sm font-semibold uppercase tracking-wide">
                                         El servicio NO quedó reactivado
                                     </p>
+                                    <p v-else-if="reconnectionInProgress" class="text-sm font-semibold">
+                                        Reconexión en curso
+                                    </p>
                                     <p class="text-sm">{{ reactivation.message }}</p>
                                     <p v-if="reactivation.action" class="text-sm font-medium">
                                         {{ reactivation.action }}
                                     </p>
                                 </div>
+                            </div>
+
+                            <!-- En curso: preguntar cómo va, sin recargar la página. -->
+                            <div v-if="reconnectionInProgress" class="mt-3 pl-8 flex flex-wrap items-center gap-3">
+                                <button type="button" data-testid="payment-reconnection-check"
+                                    class="px-4 py-2 rounded-xl text-sm font-medium bg-amber-600 text-white hover:bg-amber-700 disabled:opacity-60 disabled:cursor-not-allowed"
+                                    :disabled="checking"
+                                    @click="checkReconnection">
+                                    {{ checking ? 'Consultando…' : 'Consultar estado' }}
+                                </button>
+                                <span v-if="checkError" class="text-sm">{{ checkError }}</span>
                             </div>
 
                             <!-- Reintento, sólo para quien tiene permiso. -->

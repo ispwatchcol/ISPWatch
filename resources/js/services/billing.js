@@ -67,6 +67,11 @@ export default {
     return apiClient.post('/billing/payments', data)
   },
 
+  // ¿Cómo va la reconexión que disparó este pago? (KAN-128). Sólo lectura.
+  getPaymentReconnection(id) {
+    return apiClient.get(`/billing/payments/${id}/reconnection`)
+  },
+
   // Update Payment
   updatePayment(id, data) {
     return apiClient.put(`/billing/payments/${id}`, data)
