@@ -136,11 +136,10 @@ class CoreSshExecTest extends TestCase
     }
 
     /**
-     * Tocaima, 2026-12-07, tras volver de WireGuard a L2TP: el túnel arriba y
-     * todo corte en `action timed out`. La deriva de IP ya la corrige el
-     * resolver antes de marcar, así que el timeout ya no puede culparla «como
-     * lo más probable»; lo primero es el firewall de entrada del router, que
-     * conservaba la regla `ISPWatch-CORE-MGMT` con la red de WireGuard.
+     * La deriva de IP ya la corrige el resolver antes de marcar, así que un
+     * timeout no puede culparla «como lo más probable». Lo primero a revisar es
+     * el firewall de entrada del router: los scripts de L2TP y WireGuard se
+     * pisan la regla `ISPWatch-CORE-MGMT` (P-148).
      */
     public function test_timeout_checks_the_input_firewall_before_the_address(): void
     {
