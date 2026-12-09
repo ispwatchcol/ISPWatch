@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\ReconnectionOutcome;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class SuspensionActionLog extends Model
@@ -104,6 +106,90 @@ class SuspensionActionLog extends Model
         }
 
         return \App\Support\ReconnectionOutcome::isPending($latest->outcome) ? $latest : null;
+    }
+
+    /**
+     * Reconexiones sin cerrar: clientes ACTIVOS en la BD cuyo último movimiento
+     * en el router es una reconexión que el equipo no confirmó.
+     *
+     * Es lo que separa «Activo» de «Activo, pero quizá sin servicio»: el pago
+     * pone al cliente activo aunque el router no conteste (KAN-128), así que la
+     * ficha, el listado y /health preguntan aquí antes de mostrar un «Activo»
+     * limpio.
+     *
+     * Sólo cuenta el ÚLTIMO movimiento. Un fallo viejo con un éxito o un corte
+     * después ya no describe nada. Y sólo clientes activos: a uno suspendido o
+     * de baja no hay nada que reconectarle.
+     */
+    public function scopeOpenReconnections(Builder $query): Builder
+    {
+        return $query
+            ->where('suspension_action_logs.action', self::ACTION_UNSUSPEND)
+            ->whereIn('suspension_action_logs.status', [self::STATUS_FAILED, self::STATUS_PENDING])
+            ->whereNotExists(fn ($q) => $q->selectRaw('1')
+                ->from('suspension_action_logs as posterior')
+                ->whereColumn('posterior.customer_id', 'suspension_action_logs.customer_id')
+                ->whereIn('posterior.action', [self::ACTION_SUSPEND, self::ACTION_UNSUSPEND])
+                ->whereColumn('posterior.id', '>', 'suspension_action_logs.id'))
+            ->whereExists(fn ($q) => $q->selectRaw('1')
+                ->from('customer_profile')
+                ->whereColumn('customer_profile.user_id', 'suspension_action_logs.customer_id')
+                ->where('customer_profile.status', true)
+                ->where(fn ($w) => $w->whereNull('customer_profile.service_status')
+                    ->orWhereIn('customer_profile.service_status', ['', 'activo', 'gratis'])));
+    }
+
+    /** ¿Hubo después otro corte o reconexión de este cliente? */
+    public function isSuperseded(): bool
+    {
+        return static::where('customer_id', $this->customer_id)
+            ->whereIn('action', [self::ACTION_SUSPEND, self::ACTION_UNSUSPEND])
+            ->where('id', '>', $this->id)
+            ->exists();
+    }
+
+    /** Falló todas las veces: ya no se reintenta sola. */
+    public function scopeExhausted(Builder $query): Builder
+    {
+        return $query
+            ->where('suspension_action_logs.status', self::STATUS_FAILED)
+            ->where('suspension_action_logs.attempts', '>=', self::MAX_ATTEMPTS);
+    }
+
+    /**
+     * El desenlace que hay que mostrar de una reconexión sin cerrar.
+     *
+     * No siempre es la columna: Acciones masivas y la ficha reintentan sin
+     * estamparla, y una fila «en curso» que agotó sus intentos ya no está en
+     * curso, está esperando a una persona.
+     */
+    public function pendingOutcome(): string
+    {
+        if ($this->isExhausted() && $this->outcome === ReconnectionOutcome::PENDIENTE_EN_CURSO) {
+            return ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK;
+        }
+
+        if (ReconnectionOutcome::isPending($this->outcome)) {
+            return $this->outcome;
+        }
+
+        return $this->status === self::STATUS_PENDING
+            ? ReconnectionOutcome::PENDIENTE_EN_CURSO
+            : ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK;
+    }
+
+    /**
+     * Lo que la ficha y el listado pintan junto al estado del cliente. Sin ip,
+     * credenciales ni el error crudo del equipo: va al navegador.
+     */
+    public function pendingSummary(): array
+    {
+        return array_merge(ReconnectionOutcome::describe($this->pendingOutcome()), [
+            'log_id'       => $this->id,
+            'since'        => optional($this->updated_at)->toDateTimeString(),
+            'attempts'     => (int) $this->attempts,
+            'needs_manual' => $this->isExhausted(),
+        ]);
     }
 
     /**

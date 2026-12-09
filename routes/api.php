@@ -354,6 +354,7 @@ Route::middleware(['auth:sanctum', 'deny_api_clients', 'saas_active'])->group(fu
         Route::get('/billing/payments', [BillingController::class, 'getPayments']);
         Route::get('/billing/payments/export', [BillingController::class, 'exportPayments']);
         Route::post('/billing/payments', [BillingController::class, 'registerPayment']);
+        Route::get('/billing/payments/{id}/reconnection', [BillingController::class, 'paymentReconnection'])->whereNumber('id');
         Route::put('/billing/payments/{id}', [BillingController::class, 'updatePayment']);
         Route::delete('/billing/payments/{id}', [BillingController::class, 'deletePayment']);
         Route::get('/billing/customers/{customerId}/balance', [BillingController::class, 'getCustomerBalance']);

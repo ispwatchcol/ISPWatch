@@ -38,7 +38,13 @@ class ReconcileReconnections extends Command
             . '...');
 
         try {
-            $stats = $this->suspensionService->reconcileReconnections($routerId, $dryRun, $force);
+            $stats = $this->suspensionService->reconcileReconnections(
+                routerId:   $routerId,
+                dryRun:     $dryRun,
+                force:      $force,
+                // Menor que el candado del planificador (routes/console.php).
+                maxSeconds: (float) config('billing.reconnect.run_seconds'),
+            );
 
             $this->table(
                 ['Métrica', 'Cantidad'],
@@ -52,6 +58,7 @@ class ReconcileReconnections extends Command
                     ['Omitidos: intento en curso',      $stats['skipped_in_flight']],
                     ['Agotados (acción manual)',        $stats['skipped_exhausted']],
                     ['Omitidos: AAA externo',           $stats['skipped_external']],
+                    ['Para la próxima corrida',         $stats['deferred']],
                     ['Pendientes (dry-run)',            $stats['would_reconnect']],
                 ]
             );

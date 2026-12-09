@@ -5,7 +5,11 @@ namespace App\Services;
 use App\Models\Router;
 use App\Models\CustomerProfile;
 use App\Models\SuspensionActionLog;
+use App\Services\MikroTik\RouterEndpointResolver;
 use App\Services\MikroTik\SuspensionManager;
+use App\Support\ReconnectionLock;
+use App\Support\ReconnectionOutcome;
+use App\Support\TimeBudget;
 use Illuminate\Support\Facades\Log;
 
 class RouterProvisioningService
@@ -139,9 +143,48 @@ class RouterProvisioningService
     /**
      * Unsuspend a customer by removing their IP from the ISPWATCH_SUSPENDIDOS list.
      *
-     * @param array $context  ['reason' => manual|reconcile, ...]
+     * Un cliente, una reconexión a la vez (ReconnectionLock). BillingService ya
+     * trae el candado tomado (`lock_held`) y su propio plazo; las puertas que
+     * llaman directo —Acciones masivas y la ficha— los toman aquí.
+     *
+     * @param array $context  ['reason' => manual|reconcile, 'lock_held' => bool,
+     *                         'resolver' => RouterEndpointResolver, ...]
      */
     public function unsuspendCustomer(int $customerId, int $routerId, array $context = []): bool
+    {
+        if (!empty($context['lock_held'])) {
+            return $this->performUnsuspend($customerId, $routerId, $context);
+        }
+
+        $seconds = (float) config('billing.reconnect.background_seconds');
+        $lock    = ReconnectionLock::acquire($customerId, $seconds);
+
+        if (!$lock) {
+            Log::info("Unsuspend: ya hay una reconexión en curso para el cliente {$customerId}; no se abre otra.");
+            $this->lastError = 'ya hay una reconexión en curso para este cliente. Espera a que termine.';
+
+            return false;
+        }
+
+        $timedOut = false;
+
+        try {
+            return TimeBudget::run($seconds, function (TimeBudget $budget) use ($customerId, $routerId, $context, &$timedOut) {
+                $ok       = $this->performUnsuspend($customerId, $routerId, $context);
+                $timedOut = !$ok && $budget->expired();
+
+                return $ok;
+            });
+        } finally {
+            // Cortada por tiempo, el CORE puede seguir hablando con el equipo:
+            // el candado se deja vencer solo.
+            if (!$timedOut) {
+                ReconnectionLock::release($customerId, $lock);
+            }
+        }
+    }
+
+    private function performUnsuspend(int $customerId, int $routerId, array $context): bool
     {
         $reason = $context['reason'] ?? SuspensionActionLog::REASON_MANUAL;
         $this->lastError = null;
@@ -181,10 +224,11 @@ class RouterProvisioningService
 
             $log = $this->openLogFor($customerId, $routerId, SuspensionActionLog::ACTION_UNSUSPEND, $ip, $reason);
 
-            $result = $this->removeIpFromSuspendedList($router, $ip);
+            $result = $this->removeIpFromSuspendedList($router, $ip, $context['resolver'] ?? null);
 
             if ($result['success']) {
                 $this->markLogSuccess($log);
+                $this->closeOlderReconnections($log);
                 Log::info("Customer {$customerId} unsuspended on router {$routerId}. IP: {$ip}");
                 return true;
             }
@@ -218,6 +262,13 @@ class RouterProvisioningService
             ->latest('id')
             ->first();
 
+        // Una reconexión vieja sin cerrar con un corte DESPUÉS no se reutiliza:
+        // su id quedaría por detrás de ese corte, y el reconciliador, que mira
+        // el último movimiento, la daría por superada y nunca la completaría.
+        if ($open && $action === SuspensionActionLog::ACTION_UNSUSPEND && $open->isSuperseded()) {
+            $open = null;
+        }
+
         if ($open) {
             $open->update([
                 'ip'     => $ip,
@@ -236,6 +287,25 @@ class RouterProvisioningService
             'status'      => SuspensionActionLog::STATUS_PENDING,
             'attempts'    => 0,
         ]);
+    }
+
+    /**
+     * El cliente ya está reconectado: las reconexiones anteriores que quedaron
+     * abiertas en ese router dejan de ser un pendiente del panel de failover.
+     */
+    private function closeOlderReconnections(SuspensionActionLog $log): void
+    {
+        SuspensionActionLog::where('customer_id', $log->customer_id)
+            ->where('router_id', $log->router_id)
+            ->where('action', SuspensionActionLog::ACTION_UNSUSPEND)
+            ->whereIn('status', [SuspensionActionLog::STATUS_PENDING, SuspensionActionLog::STATUS_FAILED])
+            ->where('id', '<', $log->id)
+            ->update([
+                'status'        => SuspensionActionLog::STATUS_SUCCESS,
+                'outcome'       => ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE,
+                'error_message' => null,
+                'next_retry_at' => null,
+            ]);
     }
 
     /**
@@ -308,9 +378,11 @@ class RouterProvisioningService
     /**
      * @return array{success: bool, message?: string}
      */
-    private function removeIpFromSuspendedList(Router $router, string $ip): array
+    private function removeIpFromSuspendedList(Router $router, string $ip, ?RouterEndpointResolver $resolver = null): array
     {
-        $endpoint = app(\App\Services\MikroTik\RouterEndpointResolver::class)->resolve($router);
+        // El resolver que ya usó el preflight, si lo hay: guarda la IP viva y
+        // ahorra preguntársela al CORE por segunda vez en el mismo intento.
+        $endpoint = ($resolver ?? app(RouterEndpointResolver::class))->resolve($router);
 
         $result = $this->suspensionManager->removeSuspendedIpViaCore(
             $endpoint['ip'],

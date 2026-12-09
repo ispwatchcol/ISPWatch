@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\SuspensionActionLog;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Cache;
@@ -38,6 +39,12 @@ class HealthController extends Controller
     private const OK = 'ok';
     private const FAIL = 'fail';
 
+    /**
+     * Hay algo que una persona tiene que resolver, pero el SISTEMA está bien.
+     * Sale en `alerts` y no tumba el estado a 503.
+     */
+    private const WARN = 'warn';
+
     public function check(Request $request): JsonResponse
     {
         if (! $this->tokenIsValid($request)) {
@@ -59,10 +66,16 @@ class HealthController extends Controller
         $checks['queue']      = $databaseUp ? $this->checkQueue() : $this->skip('base de datos no disponible');
         $checks['scheduler']  = $databaseUp ? $this->checkScheduler() : $this->skip('base de datos no disponible');
         $checks['migrations'] = $databaseUp ? $this->checkMigrations() : $this->skip('base de datos no disponible');
+        $checks['reconnections'] = $databaseUp ? $this->checkReconnections() : $this->skip('base de datos no disponible');
 
         $failed = array_keys(array_filter(
             $checks,
             fn (array $check): bool => $check['status'] === self::FAIL
+        ));
+
+        $alerts = array_keys(array_filter(
+            $checks,
+            fn (array $check): bool => $check['status'] === self::WARN
         ));
 
         $healthy = $failed === [];
@@ -72,6 +85,7 @@ class HealthController extends Controller
             'version'   => config('version.number'),
             'timestamp' => now()->toIso8601String(),
             'failing'   => $failed,
+            'alerts'    => $alerts,
             'checks'    => $checks,
         ], $healthy ? 200 : 503);
     }
@@ -227,6 +241,28 @@ class HealthController extends Controller
                 'status'  => $pending === 0 ? self::OK : self::FAIL,
                 'pending' => $pending,
                 'error'   => $pending === 0 ? null : "{$pending} migración(es) sin aplicar",
+            ];
+        });
+    }
+
+    /**
+     * Clientes que pagaron y cuyo router nunca confirmó la reconexión, con los
+     * reintentos ya agotados (KAN-128). Figuran activos y pueden estar sin
+     * internet; nadie más los va a reintentar.
+     *
+     * AVISA, NO TUMBA. Un router de un cliente apagado una semana no es una
+     * caída de ISPWatch: con 503 el centinela quedaría en rojo fijo y taparía la
+     * caída de verdad. Sólo el número, nunca quiénes son: el endpoint es público.
+     */
+    private function checkReconnections(): array
+    {
+        return $this->timed(function (): array {
+            $manual = SuspensionActionLog::openReconnections()->exhausted()->count();
+
+            return [
+                'status'       => $manual === 0 ? self::OK : self::WARN,
+                'needs_manual' => $manual,
+                'error'        => $manual === 0 ? null : "{$manual} cliente(s) con la reconexión agotada: requieren acción manual",
             ];
         });
     }

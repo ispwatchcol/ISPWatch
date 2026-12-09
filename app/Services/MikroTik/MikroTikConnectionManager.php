@@ -2,6 +2,8 @@
 
 namespace App\Services\MikroTik;
 
+use App\Exceptions\TimeBudgetExceeded;
+use App\Support\TimeBudget;
 use Illuminate\Support\Facades\Log;
 use phpseclib3\Net\SSH2;
 use phpseclib3\Crypt\PublicKeyLoader;
@@ -263,6 +265,37 @@ class MikroTikConnectionManager
      */
     public function connectClientApi(string $clientIp, int $clientPort, string $clientUser, string $clientPass)
     {
+        // Dentro de un plazo (TimeBudget), este camino sólo puede gastar una
+        // porción: si el router descarta el puerto de la API, el login se queda
+        // mudo y sin este tope se comería el tiempo del ssh-exec, que sí llega.
+        // Un tercio de lo que quede: con el plazo largo (90 s) sobra para el
+        // máximo de siempre (6 de túnel + 15 de login).
+        $budget = TimeBudget::active();
+
+        if ($budget === null) {
+            return $this->openClientApi($clientIp, $clientPort, $clientUser, $clientPass);
+        }
+
+        try {
+            return TimeBudget::slice(
+                max((float) config('billing.reconnect.client_api_seconds'), $budget->remaining() / 3),
+                fn () => $this->openClientApi($clientIp, $clientPort, $clientUser, $clientPass)
+            );
+        } catch (TimeBudgetExceeded $e) {
+            Log::warning('[MikroTikConnectionManager] La API del cliente no respondió a tiempo', [
+                'client' => "{$clientIp}:{$clientPort}",
+            ]);
+            $this->closeClientApi(null);
+
+            return false;
+        }
+    }
+
+    /**
+     * @return resource|false
+     */
+    private function openClientApi(string $clientIp, int $clientPort, string $clientUser, string $clientPass)
+    {
         if ($this->activeClientTunnel !== null) {
             // Don't silently overwrite — the previous tunnel would leak.
             Log::warning('[MikroTikConnectionManager] connectClientApi called with an existing tunnel — closing it first');
@@ -480,6 +513,8 @@ class MikroTikConnectionManager
      */
     public function connectSsh(?int $timeout = null): ?SSH2
     {
+        $previousSocketTimeout = null;
+
         try {
             $effectiveTimeout = $timeout ?? $this->timeout;
             // Connect timeout (handshake TCP/SSH) separado del timeout de
@@ -492,7 +527,14 @@ class MikroTikConnectionManager
             // usa $this->timeout como timeout de conexión. Por eso NO llamamos
             // setTimeout() antes del login (sobreescribiría el connect timeout);
             // lo subimos al timeout de operación recién tras conectar.
-            $connectTimeout = (int) env('MIKROTIK_CORE_SSH_CONNECT_TIMEOUT', 8);
+            $connectTimeout = TimeBudget::cap((int) env('MIKROTIK_CORE_SSH_CONNECT_TIMEOUT', 8));
+
+            if (TimeBudget::active()) {
+                // phpseclib espera con su propio reloj, pero ante un servidor
+                // mudo acaba leyendo a pelo y ahí manda este valor de PHP (60 s).
+                $previousSocketTimeout = ini_set('default_socket_timeout', '3');
+            }
+
             $ssh = new SSH2($this->sshHost, $this->sshPort, $connectTimeout);
 
             // Try key-based authentication first
@@ -508,7 +550,7 @@ class MikroTikConnectionManager
 
                     try {
                         if ($ssh->login($this->sshUsername, $key)) {
-                            $ssh->setTimeout($effectiveTimeout);
+                            $ssh->setTimeout(TimeBudget::cap($effectiveTimeout));
                             Log::info('[MikroTikConnectionManager] Conectado con clave SSH');
                             return $ssh;
                         }
@@ -519,7 +561,7 @@ class MikroTikConnectionManager
 
                         try {
                             if ($ssh->login($this->sshUsername, (string) $key)) {
-                                $ssh->setTimeout($effectiveTimeout);
+                                $ssh->setTimeout(TimeBudget::cap($effectiveTimeout));
                                 Log::info('[MikroTikConnectionManager] Conectado con clave SSH (string)');
                                 return $ssh;
                             }
@@ -537,7 +579,7 @@ class MikroTikConnectionManager
             // Fallback to password authentication
             if ($this->sshPassword) {
                 if ($ssh->login($this->sshUsername, $this->sshPassword)) {
-                    $ssh->setTimeout($effectiveTimeout);
+                    $ssh->setTimeout(TimeBudget::cap($effectiveTimeout));
                     Log::info('[MikroTikConnectionManager] Conectado con password');
                     return $ssh;
                 }
@@ -554,6 +596,10 @@ class MikroTikConnectionManager
         } catch (\Throwable $e) {
             Log::error('[MikroTikConnectionManager] SSH connection exception', ['error' => $e->getMessage()]);
             return null;
+        } finally {
+            if (is_string($previousSocketTimeout)) {
+                ini_set('default_socket_timeout', $previousSocketTimeout);
+            }
         }
     }
 

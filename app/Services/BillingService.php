@@ -24,11 +24,12 @@ use App\Models\SuspensionActionLog;
 use App\Models\User;
 use App\Models\UserService;
 use App\Models\Tenant;
+use App\Services\MikroTik\RouterEndpointResolver;
+use App\Support\ReconnectionLock;
 use App\Support\ReconnectionOutcome;
+use App\Support\TimeBudget;
 use Carbon\Carbon;
-use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Database\UniqueConstraintViolationException;
-use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -2107,6 +2108,12 @@ class BillingService
      *     o sigue debiendo o la reconexión original aún no termina. Se dice
      *     así, sin inventar un desenlace.
      *
+     * KAN-128, parte B. Si la reconexión quedó `pendiente_en_curso` y ya se
+     * completó, el desenlace es «reactivado automáticamente», no «ya estaba
+     * reactivado antes de este pago», que sería falso. Y si la petición original
+     * sigue hablando con el router (fila UNSUSPEND en `pending`), se dice «en
+     * curso». La consulta de estado de la pantalla usa este mismo método.
+     *
      * Misma forma que reactivateIfCleared() más `original_correlation_id`.
      */
     public function reconnectionSnapshotFor(Payment $payment): array
@@ -2118,6 +2125,7 @@ class BillingService
             'reactivated'             => false,
             'router_ok'               => false,
             'log_id'                  => null,
+            'next_check_at'           => null,
             'original_correlation_id' => null,
         ], ReconnectionOutcome::describe(ReconnectionOutcome::NO_APLICA));
 
@@ -2132,6 +2140,7 @@ class BillingService
         $profile = CustomerProfile::where('user_id', $customerId)->first();
         $cutNow  = $profile && ($profile->status === false || (string) $profile->service_status === 'suspendido');
         $pending = SuspensionActionLog::pendingReconnectionFor($customerId);
+        $open    = SuspensionActionLog::openReconnections()->where('customer_id', $customerId)->first();
 
         if ($audit) {
             $values  = (array) $audit->new_values;
@@ -2143,7 +2152,15 @@ class BillingService
 
             if (ReconnectionOutcome::isPending($outcome)) {
                 // Lo vigente manda: si ya no hay pendiente, la resolvió un reintento.
-                $outcome = $pending ? $pending->outcome : ReconnectionOutcome::YA_REACTIVADO;
+                // La que quedó «en curso» sólo se da por hecha si el equipo la
+                // confirmó; sin esa prueba sigue en curso.
+                $pending ??= $open;
+                $outcome = match (true) {
+                    (bool) $pending => $pending->pendingOutcome(),
+                    $outcome !== ReconnectionOutcome::PENDIENTE_EN_CURSO => ReconnectionOutcome::YA_REACTIVADO,
+                    $this->lastReconnectionSucceeded($customerId) => ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE,
+                    default => ReconnectionOutcome::PENDIENTE_EN_CURSO,
+                };
             }
 
             $result = array_merge($result, ReconnectionOutcome::describe($outcome));
@@ -2157,7 +2174,16 @@ class BillingService
             }
         } elseif ($pending) {
             $result['was_suspended'] = true;
-            $result = array_merge($result, ReconnectionOutcome::describe($pending->outcome));
+            $result = array_merge($result, ReconnectionOutcome::describe($pending->pendingOutcome()));
+        } elseif ($open || ReconnectionLock::busy($customerId)) {
+            // Sin bitácora todavía y con la fila abierta (o el candado tomado):
+            // la petición original sigue hablando con el router.
+            $result['was_suspended'] = true;
+            $result['reactivated']   = true;
+            $result = array_merge($result, ReconnectionOutcome::describe(
+                $open ? $open->pendingOutcome() : ReconnectionOutcome::PENDIENTE_EN_CURSO
+            ));
+            $pending = $open;
         } elseif ($cutNow) {
             $result['was_suspended'] = true;
             $result['message'] = 'El cliente todavía figura suspendido y la reconexión de este pago '
@@ -2166,9 +2192,18 @@ class BillingService
             $result['action'] = 'Revisa el estado del servicio en la ficha del cliente en unos minutos.';
         }
 
-        $result['log_id'] = $result['pending'] ? $pending?->id : null;
+        $result['log_id']        = $result['pending'] ? $pending?->id : null;
+        $result['next_check_at'] = $result['in_progress'] ? $pending?->next_retry_at?->toIso8601String() : null;
 
         return $result;
+    }
+
+    private function lastReconnectionSucceeded(int $customerId): bool
+    {
+        return SuspensionActionLog::where('customer_id', $customerId)
+            ->where('action', SuspensionActionLog::ACTION_UNSUSPEND)
+            ->latest('id')
+            ->value('status') === SuspensionActionLog::STATUS_SUCCESS;
     }
 
     private function normalizeText(?string $value): string
@@ -2378,7 +2413,8 @@ class BillingService
      *
      * @param array $context {source?: string, correlation_id?: string, actor_id?: int}
      * @return array{was_suspended:bool,reactivated:bool,router_ok:bool,message:string,
-     *               outcome:string,label:string,pending:bool,action:string,log_id:int|null}
+     *               outcome:string,label:string,pending:bool,in_progress:bool,action:string,
+     *               log_id:int|null,next_check_at:string|null}
      */
     public function reactivateIfCleared(int $customerId, array $context = []): array
     {
@@ -2387,6 +2423,7 @@ class BillingService
             'reactivated'   => false,
             'router_ok'     => false,
             'log_id'        => null,
+            'next_check_at' => null,
         ], ReconnectionOutcome::describe(ReconnectionOutcome::NO_APLICA));
 
         try {
@@ -2442,26 +2479,13 @@ class BillingService
                 return $result;
             }
 
-            // La acción sobre el equipo. Devuelve un código cerrado: o el
-            // router confirmó, o dice exactamente por qué no.
-            //
-            // ANTES esto era `$routerOk = true` y sólo se intentaba si había
-            // router e IP — de modo que un cliente SIN router asignado salía de
-            // aquí con router_ok=true y el cajero leía "reactivado
-            // automáticamente" sobre un servicio que nadie había tocado. El
-            // pago entraba, el cliente se iba, y seguía sin internet.
-            $outcome = $this->attemptReconnection($profile, $context);
-
-            $result['outcome']   = $outcome;
-            $result['router_ok'] = $outcome === ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE;
-
             // El estado de la BD se corrige SIEMPRE que el saldo quedó en cero,
-            // haya confirmado el router o no. Dejarlo en status=false es peor que
-            // el riesgo de mostrar 'activo' con el equipo aún bloqueado:
-            // `billing:reconcile-suspensions` barre por status=false y volvería a
-            // cortar a un cliente que ya pagó. El fallo del equipo queda en su
-            // log UNSUSPEND/failed —reintentable desde Acciones masivas— y se le
-            // devuelve al cajero en la respuesta del pago.
+            // confirme el router o no, y ANTES de hablar con él (KAN-128,
+            // parte B). Con status=false, `billing:reconcile-suspensions` vuelve
+            // a cortar al cliente; si corre mientras esta petición espera al
+            // equipo, o si el proceso muere a mitad, cortaría a quien acaba de
+            // pagar. Lo que el equipo no confirme queda en su log UNSUSPEND y se
+            // muestra como «Reconexión pendiente», no como un «Activo» limpio.
             if ($profile->status !== true || $serviceStatus === 'suspendido') {
                 $plan = $profile->service_id ? Plan::find($profile->service_id) : null;
                 $profile->update([
@@ -2475,6 +2499,20 @@ class BillingService
             // porque se venían informando como uno: quien quiera saber si el
             // equipo quedó reconectado mira `outcome`.
             $result['reactivated'] = true;
+
+            // La acción sobre el equipo. Devuelve un código cerrado: o el
+            // router confirmó, o dice exactamente por qué no.
+            //
+            // ANTES esto era `$routerOk = true` y sólo se intentaba si había
+            // router e IP — de modo que un cliente SIN router asignado salía de
+            // aquí con router_ok=true y el cajero leía "reactivado
+            // automáticamente" sobre un servicio que nadie había tocado. El
+            // pago entraba, el cliente se iba, y seguía sin internet.
+            $outcome = $this->attemptReconnection($profile, $context);
+
+            $result['outcome']   = $outcome;
+            $result['router_ok'] = $outcome === ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE;
+
             $result = array_merge($result, ReconnectionOutcome::describe($outcome));
 
             Log::info("Billing: auto-reconnect customer {$customerId} after payment cleared overdue balance "
@@ -2492,9 +2530,10 @@ class BillingService
             );
         }
 
-        $result['log_id'] = $result['pending']
-            ? optional(SuspensionActionLog::pendingReconnectionFor($customerId))->id
-            : null;
+        $log = $result['pending'] ? SuspensionActionLog::pendingReconnectionFor($customerId) : null;
+
+        $result['log_id']        = $log?->id;
+        $result['next_check_at'] = $result['in_progress'] ? $log?->next_retry_at?->toIso8601String() : null;
 
         return $result;
     }
@@ -2507,58 +2546,117 @@ class BillingService
      * equipo fuera de servicio no se intenta, porque intentar sólo produce un
      * timeout genérico que el operador interpreta mal.
      *
-     * Serializado por cliente: dos reconexiones simultáneas del mismo servicio
-     * (doble click, pago y reintento a la vez) pelean por el mismo secret/lista
-     * del RouterBoard, que es justo la carrera que produce falsos positivos.
+     * Serializado por cliente (ReconnectionLock): dos reconexiones simultáneas
+     * del mismo servicio pelean por la misma lista del RouterBoard. Si ya hay
+     * una corriendo no se espera ni se lanza otra: queda «en curso».
      *
-     * @param array $context {source?: string, correlation_id?: string, actor_id?: int}
+     * ACOTADO EN EL TIEMPO (KAN-128, parte B). Todo el intento, con el
+     * preflight, comparte un plazo. Si el equipo no contesta dentro de él:
+     *  - desde un pago o un reintento del cajero queda `pendiente_en_curso` y lo
+     *    termina billing:reconcile-reconnections en unos minutos;
+     *  - desde el propio reconciliador ya es un fallo del equipo, con el
+     *    backoff de siempre.
+     *
+     * @param array $context {source?: string, correlation_id?: string, actor_id?: int, background?: bool}
+     *        `background` = no hay nadie esperando en pantalla: plazo largo.
      * @return string Código de ReconnectionOutcome.
      */
     public function attemptReconnection(CustomerProfile $profile, array $context = []): string
     {
         $customerId = (int) $profile->user_id;
+        $background = !empty($context['background']);
+        $seconds    = (float) config($background
+            ? 'billing.reconnect.background_seconds'
+            : 'billing.reconnect.request_seconds');
 
-        // Impedimentos conocidos: se registran como pendientes y no se intenta.
-        $blocked = app(ReconnectionPreflight::class)->check($profile);
-        if ($blocked !== null) {
-            $this->recordReconnectionOutcome($profile, $blocked, attempted: false);
-            $this->logReconnection($customerId, $blocked, $context);
+        $lock = ReconnectionLock::acquire($customerId, $seconds);
 
-            return $blocked;
+        if (!$lock) {
+            // Otra reconexión del MISMO servicio sigue en curso. No se toca su
+            // fila: la está usando y la cerrará ella.
+            Log::warning("Billing: reconexión ya en curso para el cliente {$customerId}; no se lanza una segunda.");
+            $this->logReconnection($customerId, ReconnectionOutcome::PENDIENTE_EN_CURSO, $context);
+
+            return ReconnectionOutcome::PENDIENTE_EN_CURSO;
         }
 
+        $timedOut = false;
+
         try {
-            $outcome = Cache::lock("reconnect-customer-{$customerId}", 60)->block(
-                10,
-                function () use ($profile, $customerId) {
+            [$outcome, $attempted] = TimeBudget::run(
+                $seconds,
+                function (TimeBudget $budget) use ($profile, $customerId, $background, &$timedOut) {
+                    // Uno solo para el preflight y el intento: guarda la IP viva
+                    // del router y no se la pregunta al CORE dos veces.
+                    $resolver = app(RouterEndpointResolver::class);
+
+                    // Impedimentos conocidos: se registran y no se intenta. Con
+                    // el cajero esperando, averiguar la IP viva sólo puede gastar
+                    // una porción; si no alcanza se usa la guardada.
+                    $blocked = TimeBudget::slice(
+                        $background ? $budget->remaining() : (float) config('billing.reconnect.resolve_seconds'),
+                        fn () => app(ReconnectionPreflight::class)->check($profile, $resolver)
+                    );
+
+                    if ($blocked !== null) {
+                        return [$blocked, false];
+                    }
+
                     $ok = app(RouterProvisioningService::class)->unsuspendCustomer(
                         $customerId,
                         (int) $profile->router_id,
-                        ['reason' => SuspensionActionLog::REASON_AUTO_RECONNECT]
+                        [
+                            'reason'    => SuspensionActionLog::REASON_AUTO_RECONNECT,
+                            'lock_held' => true,
+                            'resolver'  => $resolver,
+                        ]
                     );
 
-                    return $ok
-                        ? ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE
-                        : ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK;
+                    // Un sí es un sí aunque llegara en el último instante.
+                    $timedOut = !$ok && $budget->expired();
+
+                    return [
+                        $ok ? ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE : ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK,
+                        true,
+                    ];
                 }
             );
-        } catch (LockTimeoutException $e) {
-            // Otra reconexión del MISMO servicio sigue en curso. No se intenta
-            // por encima de ella y, sobre todo, no se canta éxito: queda
-            // pendiente de verificar. Se reutiliza el código de error de equipo
-            // en lugar de inventar un estado nuevo; lo que el operador tiene
-            // que hacer —verificar y reintentar— es idéntico.
-            Log::warning("Billing: reconexión ya en curso para el cliente {$customerId}; no se lanza una segunda.");
-            $this->recordReconnectionOutcome($profile, ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK, attempted: false);
-            $this->logReconnection($customerId, ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK, $context);
-
-            return ReconnectionOutcome::PENDIENTE_ERROR_MIKROTIK;
+        } finally {
+            // Cortada por tiempo, el ssh-exec puede seguir vivo dentro del CORE.
+            // El candado no se suelta: vence solo, pasado el margen.
+            if (!$timedOut) {
+                ReconnectionLock::release($customerId, $lock);
+            }
         }
 
-        $this->recordReconnectionOutcome($profile, $outcome, attempted: true);
+        $retryAt = null;
+
+        if (!$attempted && $background) {
+            // No se puede ni intentar (router inactivo, ficha incompleta): el
+            // reconciliador corre cada pocos minutos y no hace falta que vuelva
+            // a comprobarlo en cada pasada.
+            $retryAt = now()->addSeconds(SuspensionActionLog::RETRY_BACKOFF_SECONDS[1]);
+        } elseif ($timedOut && !$background && !$this->reconnectionExhausted($profile)) {
+            $outcome = ReconnectionOutcome::PENDIENTE_EN_CURSO;
+            $retryAt = now()->addSeconds((int) config('billing.reconnect.retry_after_seconds'));
+        }
+
+        $this->recordReconnectionOutcome($profile, $outcome, $attempted, $retryAt);
         $this->logReconnection($customerId, $outcome, $context);
 
         return $outcome;
+    }
+
+    /** ¿La reconexión que se acaba de intentar ya gastó todos sus intentos? */
+    private function reconnectionExhausted(CustomerProfile $profile): bool
+    {
+        $log = SuspensionActionLog::where('customer_id', $profile->user_id)
+            ->where('router_id', $profile->router_id)
+            ->where('action', SuspensionActionLog::ACTION_UNSUSPEND)
+            ->latest('id')
+            ->first();
+
+        return (bool) $log?->isExhausted();
     }
 
     /**
@@ -2601,11 +2699,14 @@ class BillingService
      *        reconexión en curso), así que NO se toca ninguna fila existente:
      *        reescribir un UNSUSPEND antiguo —que pudo ser un éxito real— para
      *        marcarlo fallido sería falsear la bitácora.
+     * @param Carbon|null $retryAt Cuándo debe retomarla el reconciliador. Null
+     *        deja el backoff que ya puso el intento.
      */
     private function recordReconnectionOutcome(
         CustomerProfile $profile,
         string $outcome,
-        bool $attempted
+        bool $attempted,
+        ?Carbon $retryAt = null
     ): void {
         try {
             $customerId = (int) $profile->user_id;
@@ -2623,18 +2724,21 @@ class BillingService
                 // tiene que borrar el "pendiente" que dejó el intento fallido,
                 // o la alerta se quedaría encendida sobre un caso ya resuelto.
                 if ($log && (int) $log->router_id === (int) $profile->router_id) {
-                    $log->update(['outcome' => $outcome]);
+                    $log->update(['outcome' => $outcome]
+                        + ($retryAt ? ['next_retry_at' => $retryAt] : [])
+                        + ($pending ? [] : ['status' => SuspensionActionLog::STATUS_SUCCESS, 'next_retry_at' => null]));
                     return;
                 }
             } elseif ($log
                 && ReconnectionOutcome::isPending($log->outcome)
-                && (int) $log->router_id === (int) $profile->router_id) {
+                && (int) $log->router_id === (int) $profile->router_id
+                && !$log->isSuperseded()) {
                 // Ya hay una pendiente abierta por lo mismo: se actualiza el
                 // motivo en vez de apilar filas idénticas en cada pago.
                 $log->update([
                     'outcome' => $outcome,
                     'status'  => SuspensionActionLog::STATUS_FAILED,
-                ]);
+                ] + ($retryAt ? ['next_retry_at' => $retryAt] : []));
                 return;
             }
 
@@ -2651,6 +2755,7 @@ class BillingService
                 'outcome'     => $outcome,
                 'status'      => SuspensionActionLog::STATUS_FAILED,
                 'attempts'    => 1,
+                'next_retry_at' => $retryAt,
             ]);
         } catch (\Throwable $e) {
             // Registrar el motivo no puede tumbar el pago ni la corrección de
@@ -2735,16 +2840,12 @@ class BillingService
      */
     public function pendingReconnectionFor(int $customerId): ?array
     {
-        $log = SuspensionActionLog::pendingReconnectionFor($customerId);
-        if (!$log) {
-            return null;
-        }
+        // La segunda fuente cubre lo que no estampa `outcome`: la reconexión
+        // hecha desde la ficha o Acciones masivas que el equipo no confirmó.
+        $log = SuspensionActionLog::pendingReconnectionFor($customerId)
+            ?? SuspensionActionLog::openReconnections()->where('customer_id', $customerId)->first();
 
-        return array_merge(ReconnectionOutcome::describe($log->outcome), [
-            'log_id'   => $log->id,
-            'since'    => optional($log->updated_at)->toDateTimeString(),
-            'attempts' => (int) $log->attempts,
-        ]);
+        return $log?->pendingSummary();
     }
 
     /**

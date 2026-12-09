@@ -49,11 +49,6 @@ Schedule::command('billing:auto-cut')->hourly();
 // Corre tras el auto-cut para recoger lo que haya fallado.
 Schedule::command('billing:reconcile-suspensions')->hourly();
 
-// El sentido inverso (P-29): reabre en el router a quien la DB da por activo
-// pero cuya reconexión no confirmó el equipo — el cliente que pagó y sigue sin
-// servicio. Mismo backoff y MAX_ATTEMPTS por cliente que los cortes.
-Schedule::command('billing:reconcile-reconnections')->hourly();
-
 // Detección de no-show de cortes: alerta (log + email) si un router de Corte
 // Automático está mal configurado (sin cut_day) o dejó clientes morosos sin cortar
 // pese a haber pasado el día/hora de corte. Análogo a billing:verify-monthly.
@@ -122,3 +117,15 @@ Schedule::command('api-keys:expiring')->dailyAt('08:30');
 // base empieza a ir mal — que es cuando más falta hace saberlo.
 Schedule::command('system:heartbeat')->everyMinute();
 
+// El sentido inverso (P-29): reabre en el router a quien la DB da por activo
+// pero cuya reconexión no confirmó el equipo — el cliente que pagó y sigue sin
+// servicio. Mismo backoff y MAX_ATTEMPTS por cliente que los cortes.
+// Cada 5 min porque termina lo que un pago no alcanzó (KAN-128): hay alguien
+// esperando su internet. Lo que falla entra en backoff, así que no son más
+// intentos contra un router caído. La corrida se corta sola antes de que venza
+// el candado (config billing.reconnect.run_seconds).
+//
+// VA LA ÚLTIMA A PROPÓSITO. Las tareas de un mismo minuto corren en serie y ésta
+// puede durar tres minutos: más arriba retrasaría el muestreo de tráfico, los
+// recordatorios y el latido.
+Schedule::command('billing:reconcile-reconnections')->everyFiveMinutes()->withoutOverlapping(4);

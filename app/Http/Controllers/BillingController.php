@@ -776,6 +776,23 @@ class BillingController extends Controller
     }
 
     /**
+     * ¿Cómo va la reconexión de este pago? (KAN-128, parte B)
+     *
+     * Para el pago que se guardó mientras el router seguía sin contestar: la
+     * pantalla pregunta aquí en vez de recargar a ciegas. Sólo lee la base: ni
+     * red, ni SSH, ni escrituras. El scope de tenant de Payment hace el 404.
+     */
+    public function paymentReconnection(Request $request, int $id)
+    {
+        $status = $this->billingService->reconnectionSnapshotFor(Payment::findOrFail($id));
+
+        $status['can_retry'] = $status['pending']
+            && (bool) $request->user()?->hasPermission(Permissions::EXECUTE_MASS_ACTIONS);
+
+        return response()->json($status);
+    }
+
+    /**
      * Lo que el cajero necesita ver para decidir si es el mismo dinero: cuánto,
      * de qué fecha, con qué comprobante, quién y cuándo lo registró.
      */
@@ -831,8 +848,10 @@ class BillingController extends Controller
         // click, o el pago todavía resolviendo), NO se lanza otra: dos procesos
         // escribiendo la misma lista del RouterBoard es la carrera que produce
         // falsos positivos.
+        // Dos candados: éste frena el doble clic; el de ReconnectionLock dice si
+        // el pago, el reconciliador u otra pantalla ya están con este cliente.
         $lock = Cache::lock("reconnect-retry-{$customer->id}", 60);
-        if (!$lock->get()) {
+        if (\App\Support\ReconnectionLock::busy($customer->id) || !$lock->get()) {
             return response()->json([
                 'message'        => 'Ya hay una reconexión en curso para este cliente. Espera a que termine.',
                 'correlation_id' => $correlacion,

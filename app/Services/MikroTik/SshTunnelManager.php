@@ -2,6 +2,7 @@
 
 namespace App\Services\MikroTik;
 
+use App\Support\TimeBudget;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -198,7 +199,7 @@ class SshTunnelManager
 
     private function waitUntilReady(SshTunnel $tunnel): void
     {
-        $deadline   = microtime(true) + $this->readyTimeoutSeconds;
+        $deadline   = microtime(true) + TimeBudget::cap($this->readyTimeoutSeconds);
         $lastError  = null;
 
         while (microtime(true) < $deadline) {
