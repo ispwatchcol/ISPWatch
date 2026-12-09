@@ -2,6 +2,7 @@
 
 namespace App\Services\MikroTik;
 
+use App\Exceptions\TimeBudgetExceeded;
 use App\Support\TimeBudget;
 use Illuminate\Support\Facades\Log;
 
@@ -638,14 +639,21 @@ class MikroTikApiProtocol
         }
 
         TimeBudget::check();
-        $this->setReadTimeout(
-            $socket,
-            min($this->readTimeouts[(int) $socket] ?? INF, $budget->remaining())
-        );
+
+        $own  = $this->readTimeouts[(int) $socket] ?? INF;
+        $left = $budget->remaining();
+        $this->setReadTimeout($socket, min($own, $left));
 
         $bytes = @fread($socket, $length);
 
         if ($bytes === '' || $bytes === false) {
+            // Si el timeout que saltó era el del plazo, el plazo se acabó, diga
+            // lo que diga el reloj: en Linux la espera puede volver una fracción
+            // de milisegundo antes, y ese silencio pasaría por respuesta vacía.
+            if ($left <= $own && (stream_get_meta_data($socket)['timed_out'] ?? false)) {
+                throw new TimeBudgetExceeded();
+            }
+
             TimeBudget::check();
         }
 
