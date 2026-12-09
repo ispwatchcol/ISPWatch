@@ -153,7 +153,11 @@ desbloqueo real quedó pendiente. Lo delatan dos cosas:
 - el log `UNSUSPEND/failed`, reintentable desde **Acciones masivas**;
 - el mensaje rojo *"Pago registrado — revisar reconexión"* que ve el cajero.
 
-Desde el 2026-10-05 `billing:reconcile-reconnections` lo reintenta solo cada hora, con el
+Desde el 2026-12-09 (KAN-128) hay un paso intermedio: si el router no contesta en 18 s, el pago
+queda guardado con la **reconexión en curso** y el sistema la reintenta a los pocos minutos. El
+cliente sale como *Reconexión pendiente* en la lista y en la ficha hasta que el equipo confirme.
+
+`billing:reconcile-reconnections` lo reintenta solo (corre cada 5 minutos), con el
 mismo backoff y tope de intentos que los cortes (**P-29**). Si agota los intentos queda como
 *agotado* en **Acciones masivas** y ahí sí hay que mirarlo. No reabre a quien se volvió a
 cortar después, ni a una ficha `retirado`/`cancelado`/`suspendido`, ni routers RADIUS.

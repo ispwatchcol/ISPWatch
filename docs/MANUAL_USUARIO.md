@@ -1205,10 +1205,36 @@ Y al guardar el recaudo te dice cómo terminó:
 | Mensaje | Qué significa | Qué hacer |
 |---|---|---|
 | 🟢 *Pago registrado y cliente reactivado* | Quedó al día y el router **confirmó** la reconexión | Nada |
+| 🟡 *Pago registrado · Reconexión en curso* | El dinero entró y el router está tardando. El sistema sigue intentándolo | Nada: no cobres otra vez. Pulsa **Consultar estado** (ver abajo) |
 | 🔴 *Pago registrado — el servicio NO quedó reactivado* | El dinero entró, pero el servicio **sigue cortado** | Leer el motivo y hacer lo que indica el aviso (ver abajo) |
 | 🟠 *Pago registrado — sigue suspendido* | Le quedan facturas **vencidas** sin pagar | Cobrar el resto; el mensaje dice cuántas faltan |
 
 El mismo aviso sale en la pestaña **Facturación** de la ficha del cliente.
+
+#### «Reconexión en curso»: el router está tardando
+
+Guardar el pago ya no espera más de unos 20 segundos por el router. Si no alcanza a contestar,
+verás **«Pago registrado · Reconexión en curso»** en amarillo:
+
+- **El pago ya quedó guardado.** No lo registres otra vez.
+- **La reconexión sigue sola.** Normalmente termina en 5 a 7 minutos.
+- **La pantalla pregunta sola** cada 20 segundos, y con **Consultar estado** preguntas cuando
+  quieras. Cuando el router confirme, pasa a verde sin recargar.
+
+Si el router tampoco responde en ese segundo intento, el aviso pasa a rojo y aplica lo de abajo.
+
+#### «Reconexión pendiente» en la lista y en la ficha
+
+Un cliente que ya pagó figura activo aunque su router no haya confirmado. Para que no parezca que
+todo está bien, la **lista de clientes** y la **ficha** muestran **Reconexión pendiente** en vez
+de *Activo*:
+
+| Color | Qué significa |
+|---|---|
+| 🟡 Amarillo | El sistema lo sigue intentando solo |
+| 🔴 Rojo | Se agotaron los intentos: alguien tiene que revisarlo. También aparece en **Acciones masivas** |
+
+En la lista puedes filtrar por **Estado → Reconexión pendiente**.
 
 #### ⚠️ «El servicio NO quedó reactivado»: qué es y qué hacer
 
@@ -1236,8 +1262,8 @@ o reconecta al cliente a mano en el equipo. Mientras un reintento está corriend
 bloquea; si alguien más lo está intentando a la vez, el sistema avisa en vez de duplicar la
 operación.
 
-**El sistema también reintenta solo.** Cada hora vuelve a intentar las reconexiones
-pendientes, cada vez con más espacio entre intentos. Si el router vuelve a responder o
+**El sistema también reintenta solo** las reconexiones pendientes, cada vez con más espacio
+entre intentos (30 minutos, 2 horas, 6 horas). Si el router vuelve a responder o
 completas el dato que faltaba, el cliente queda reconectado y la alerta desaparece sin que
 hagas nada. Tras varios intentos fallidos se detiene y el caso queda marcado como *agotado*
 en **Acciones masivas**: ahí sí necesita una persona.
@@ -1249,7 +1275,7 @@ en **Acciones masivas**: ahí sí necesita una persona.
 > ⚠️ **Ojo con el cliente que figura ACTIVO y sigue sin internet.** Cuando el pago cubre la
 > deuda, el sistema marca al cliente como activo aunque el router no haya confirmado — si no lo
 > hiciera, el proceso automático de cortes volvería a cortarlo por moroso al día siguiente. Por
-> eso la alerta roja existe: es la única señal de que el equipo todavía no se enteró.
+> eso la lista y la ficha dicen **Reconexión pendiente**: el equipo todavía no se enteró.
 
 #### «No llegó la confirmación del servidor»: vuelve a pulsar, es seguro
 
@@ -1498,7 +1524,7 @@ quedó sin servicio.
 | Panel | Qué muestra |
 |---|---|
 | **Bitácora de facturación** | Facturas que no se pudieron crear, con el error y el número de intentos |
-| **Bitácora de cortes** | Cortes y reconexiones que fallaron en el equipo |
+| **Bitácora de cortes** | Cortes y reconexiones que fallaron en el equipo. Si hay clientes que pagaron y agotaron los reintentos, un recuadro rojo lo dice arriba, con **Ver reconexiones** |
 
 En ambos puedes pulsar **Reintentar** sobre una fila, o **Reintentar todo**.
 
