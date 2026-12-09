@@ -467,6 +467,23 @@
           </div>
         </div>
 
+        <!-- Pagaron y el router nunca confirmó: van antes que los cortes -->
+        <div v-if="suspStats.reconnections_manual > 0"
+          data-testid="failover-reconnections"
+          role="alert"
+          class="mb-5 flex flex-wrap items-center gap-3 rounded-xl border border-red-300 dark:border-red-700 bg-red-50 dark:bg-red-900/20 px-4 py-3">
+          <p class="flex-1 text-sm text-red-800 dark:text-red-200">
+            <strong>{{ suspStats.reconnections_manual }} cliente(s) pagaron y siguen sin reconectar.</strong>
+            Se agotaron los reintentos: puede que no tengan internet. Reintenta aquí o revisa su router.
+          </p>
+          <button
+            @click="showPendingReconnections"
+            class="px-3 py-1.5 text-sm font-semibold rounded-lg bg-red-600 hover:bg-red-700 text-white transition"
+          >
+            Ver reconexiones
+          </button>
+        </div>
+
         <!-- Filtros + sincronizar -->
         <div class="bg-white dark:bg-gray-800 rounded-2xl border border-gray-200 dark:border-gray-700 overflow-hidden">
           <div class="p-4 flex flex-wrap items-end gap-3 border-b border-gray-100 dark:border-gray-700">
@@ -480,6 +497,17 @@
                 <option value="failed">Solo fallidos</option>
                 <option value="pending">Solo pendientes</option>
                 <option value="success">Recuperados</option>
+              </select>
+            </div>
+            <div>
+              <label class="block text-[10px] font-semibold text-gray-500 dark:text-gray-400 uppercase mb-1">Acción</label>
+              <select
+                v-model="suspFilterAction"
+                class="px-3 py-1.5 text-sm rounded-lg border border-gray-200 dark:border-gray-600 bg-white dark:bg-gray-900 text-gray-800 dark:text-gray-200"
+              >
+                <option value="">Todas</option>
+                <option value="SUSPEND">Cortes</option>
+                <option value="UNSUSPEND">Reconexiones</option>
               </select>
             </div>
             <button
@@ -871,11 +899,12 @@ const runRetryAll = async () => {
 // ─── Failover de Cortes / Sincronización RB ──────────────
 const suspMaxAttempts   = 4
 const suspensionLogs    = ref([])
-const suspStats         = ref({ failed: 0, pending: 0, success: 0, needs_manual: 0, ready_now: 0 })
+const suspStats         = ref({ failed: 0, pending: 0, success: 0, needs_manual: 0, reconnections_manual: 0, ready_now: 0 })
 const loadingSuspLogs   = ref(false)
 const suspRetryingId    = ref(null)
 const reconcileRunning  = ref(false)
 const suspFilterStatus  = ref('')
+const suspFilterAction  = ref('')
 const suspPagination    = ref({ current_page: 1, last_page: 1, total: 0 })
 
 const suspActionLabel = (action) => ({
@@ -910,6 +939,7 @@ const loadSuspensionLogs = async (page = 1) => {
   try {
     const params = { page }
     if (suspFilterStatus.value) params.status = suspFilterStatus.value
+    if (suspFilterAction.value) params.action = suspFilterAction.value
 
     const [logsRes, statsRes] = await Promise.all([
       billingService.getSuspensionLogs(params),
@@ -931,6 +961,12 @@ const loadSuspensionLogs = async (page = 1) => {
   }
 }
 
+const showPendingReconnections = () => {
+  suspFilterStatus.value = 'failed'
+  suspFilterAction.value = 'UNSUSPEND'
+  loadSuspensionLogs()
+}
+
 const changeSuspPage = (page) => {
   if (page < 1 || page > suspPagination.value.last_page) return
   loadSuspensionLogs(page)
@@ -943,7 +979,7 @@ const retrySuspension = async (log) => {
     if (data.success) {
       toast.value?.success('Reintento exitoso', `Router sincronizado para ${logCustomerName(log)}.`)
     } else {
-      toast.value?.error('Reintento fallido', data.log?.error_message ?? 'El router sigue sin responder.')
+      toast.value?.error('Reintento fallido', data.message ?? data.log?.error_message ?? 'El router sigue sin responder.')
     }
     await loadSuspensionLogs(suspPagination.value.current_page)
   } catch (e) {

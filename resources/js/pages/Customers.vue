@@ -273,6 +273,7 @@
                             class="w-full text-xs font-normal normal-case bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 px-2 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 focus:outline-none focus:ring-1 focus:ring-blue-500 cursor-pointer">
                             <option value="">Todos</option>
                             <option value="activo">Activo</option>
+                            <option value="reconexion">Reconexión pendiente</option>
                             <option value="suspendido">Suspendido</option>
                             <option value="cancelado">Cancelado</option>
                             <option value="gratis">Gratis</option>
@@ -323,7 +324,7 @@
                         </span>
                     </td>
                     <td class="px-6 py-4 text-center">
-                        <span :class="['px-2 py-1 text-xs font-medium rounded-full', statusBadge(customer).cls]">
+                        <span :class="['inline-block whitespace-nowrap px-2 py-1 text-xs font-medium rounded-full', statusBadge(customer).cls]" :title="statusBadge(customer).title">
                             {{ statusBadge(customer).label }}
                         </span>
                     </td>
@@ -662,7 +663,9 @@ const filteredCustomers = computed(() => {
         list = list.filter(c => accessor(c).toLowerCase().includes(term))
     }
     // Estado se filtra por clave exacta (refleja gratis/cancelado, no solo el booleano).
-    if (cf.status) {
+    if (cf.status === 'reconexion') {
+        list = list.filter(c => c.reconnection)
+    } else if (cf.status) {
         list = list.filter(c => (c.service_status || (c.status ? 'activo' : 'suspendido')) === cf.status)
     }
 
@@ -735,7 +738,20 @@ const STATUS_BADGES = {
     gratis:     { label: 'Gratis',     cls: 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300' },
     retirado:   { label: 'Retirado',   cls: 'bg-slate-100 text-slate-600 dark:bg-slate-700/50 dark:text-slate-400' },
 }
+// Pagó y figura activo, pero el router no confirmó la reconexión (KAN-128): un
+// «Activo» limpio sería mentira. Ámbar si se está resolviendo sola; rojo si
+// espera a una persona.
+const PENDING_BADGE = 'bg-amber-100 text-amber-800 dark:bg-amber-900/30 dark:text-amber-300'
+const FAILED_BADGE  = 'bg-red-100 text-red-700 dark:bg-red-900/30 dark:text-red-300'
+
 const statusBadge = (c) => {
+    if (c.reconnection) {
+        return {
+            label: 'Reconexión pendiente',
+            cls: c.reconnection.needs_manual ? FAILED_BADGE : PENDING_BADGE,
+            title: c.reconnection.message,
+        }
+    }
     const key = c.service_status || (c.status ? 'activo' : 'suspendido')
     return STATUS_BADGES[key] || STATUS_BADGES.activo
 }
@@ -1043,7 +1059,7 @@ const exportRows = () =>
         'Plan': c.service_name || '',
         'Sectorial': c.sectorial_name || '',
         'Router': c.router_name || '',
-        'Estado': c.status ? 'Activo' : 'Suspendido',
+        'Estado': c.reconnection ? 'Reconexión pendiente' : (c.status ? 'Activo' : 'Suspendido'),
     }))
 
 const downloadFile = (content, filename, mimeType) => {

@@ -337,7 +337,7 @@ class ReconcileReconnectionsTest extends TestCase
     // ────────────────────────────────────────────────────────────
 
     #[Test]
-    public function el_comando_corre_y_esta_agendado_cada_hora(): void
+    public function el_comando_corre_y_esta_agendado_cada_cinco_minutos(): void
     {
         $this->mockProvisioning()->shouldNotReceive('unsuspendCustomer');
 
@@ -347,6 +347,6 @@ class ReconcileReconnectionsTest extends TestCase
             ->first(fn ($e) => str_contains((string) $e->command, 'billing:reconcile-reconnections'));
 
         $this->assertNotNull($event, 'billing:reconcile-reconnections no está en el planificador');
-        $this->assertSame('0 * * * *', $event->expression);
+        $this->assertSame('*/5 * * * *', $event->expression);
     }
 }

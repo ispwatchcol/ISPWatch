@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\CustomerProfile;
 use App\Models\Router;
+use App\Services\MikroTik\RouterEndpointResolver;
 use App\Support\ReconnectionOutcome;
 
 /**
@@ -28,9 +29,11 @@ use App\Support\ReconnectionOutcome;
 class ReconnectionPreflight
 {
     /**
+     * @param RouterEndpointResolver|null $resolver  El que usará después el
+     *        intento, para resolver la dirección del equipo una sola vez.
      * @return string|null Código de ReconnectionOutcome, o null si se puede intentar.
      */
-    public function check(CustomerProfile $profile): ?string
+    public function check(CustomerProfile $profile, ?RouterEndpointResolver $resolver = null): ?string
     {
         // 1. El cliente no tiene router en su ficha: no hay equipo al que ir.
         if (!$profile->router_id) {
@@ -91,7 +94,7 @@ class ReconnectionPreflight
         // 6. Sin dirección a la que discar no hay comunicación posible. Con
         //    WireGuard la dirección del overlay es fija; con L2TP se resuelve
         //    contra /ppp active del CORE y un túnel caído deja esto vacío.
-        if ($this->dialAddressFor($router) === '') {
+        if ($this->dialAddressFor($router, $resolver) === '') {
             return ReconnectionOutcome::PENDIENTE_ROUTER_NO_DISPONIBLE;
         }
 
@@ -104,10 +107,10 @@ class ReconnectionPreflight
      * overlay no puede tumbar el registro de un pago, y lo peor que produce es
      * un "router no disponible" de más, que es el lado seguro del error.
      */
-    private function dialAddressFor(Router $router): string
+    private function dialAddressFor(Router $router, ?RouterEndpointResolver $resolver): string
     {
         try {
-            return trim((string) app(\App\Services\MikroTik\RouterEndpointResolver::class)->resolveIp($router));
+            return trim((string) ($resolver ?? app(RouterEndpointResolver::class))->resolveIp($router));
         } catch (\Throwable $e) {
             return '';
         }

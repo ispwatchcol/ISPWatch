@@ -937,7 +937,8 @@ Backoff más agresivo que en facturación por diseño: *un corte sin aplicar es 
 dice qué disparó la acción; `outcome` dice cómo acabó, en vocabulario cerrado:
 `reactivado_automaticamente`, `ya_reactivado`, `no_aplica`, `pendiente_router_no_asignado`,
 `pendiente_sin_router_configurado`, `pendiente_router_no_disponible`,
-`pendiente_configuracion_incompleta`, `pendiente_error_mikrotik`.
+`pendiente_configuracion_incompleta`, `pendiente_error_mikrotik` y, desde KAN-128 (sin
+migración), `pendiente_en_curso`.
 
 Se añadió (migración `2026_09_22_000001`) para poder **contar y filtrar** los motivos por los que
 una reconexión queda pendiente. `error_message` no sirve para eso: es texto libre del RouterOS,

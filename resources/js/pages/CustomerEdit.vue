@@ -529,6 +529,20 @@
                 </div>
             </div>
 
+            <!-- El estado de arriba es el de la base. Si el router no confirmó la
+                 última reconexión, «Activo» a secas sería media verdad. -->
+            <div v-if="reconnection" data-testid="customer-reconnection" role="alert"
+                class="mt-4 rounded-xl border px-4 py-3"
+                :class="reconnection.in_progress
+                    ? 'bg-amber-50 dark:bg-amber-900/20 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200'
+                    : 'bg-red-50 dark:bg-red-900/20 border-red-300 dark:border-red-700 text-red-800 dark:text-red-200'">
+                <p class="text-sm font-semibold">
+                    Reconexión pendiente<span v-if="reconnection.needs_manual"> — se agotaron los reintentos automáticos</span>
+                </p>
+                <p class="text-sm mt-0.5">{{ reconnection.message }}</p>
+                <p v-if="reconnection.action" class="text-sm mt-0.5 font-medium">{{ reconnection.action }}</p>
+            </div>
+
             <!-- BLOQUE INFORMATIVO: cliente retirado -->
             <div v-if="form.service_status === 'retirado'" class="mt-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 p-4 space-y-3">
                 <p class="text-xs font-semibold text-slate-500 dark:text-slate-400 uppercase tracking-wider">Historial de retiro</p>
@@ -954,6 +968,8 @@ const loading        = ref(false)
 // Qué acción está en curso: 'rb' = guardar + cargar a RB, 'db' = solo guardar.
 const loadingMode    = ref(null)
 const loadingData    = ref(true)
+// Reconexión que el router no confirmó (KAN-128), o null.
+const reconnection   = ref(null)
 const errorMsg       = ref('')
 const pppoeUserError = ref('')
 const pppoePassError = ref('')
@@ -1245,6 +1261,7 @@ const loadCatalogs = async () => {
 const loadCustomer = async () => {
     try {
         const { data: d } = await api.customers.getOne(route.params.id)
+        reconnection.value = d.reconnection ?? null
         form.value = {
             email:        d.email,
             password:     '',

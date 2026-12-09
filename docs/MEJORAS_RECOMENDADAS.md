@@ -2777,12 +2777,11 @@ montar el mismo toggle en `CustomerAdd.vue` (el campo ya viaja en el `POST /api/
 que es sólo interfaz) y revertir la aclaración del manual. Mientras tanto, el camino es
 guardar y editar.
 
-### 🟡 P-54 · La reconexión al pagar sigue siendo síncrona, y el recaudo no tiene idempotencia — parte A (idempotencia + aviso) HECHA 2026-11-30 (KAN-128), parte B pendiente
+### ✅ P-54 · La reconexión al pagar sigue siendo síncrona, y el recaudo no tiene idempotencia — **resuelta 2026-12-09** (KAN-128, partes A y B)
 
-> **Estado.** Desde KAN-128 (bitácora § 139) la **parte A está resuelta**: la red de seguridad
-> del recaudo. **La parte B sigue abierta**: la reconexión sigue corriendo dentro de la
-> petición y un router lento todavía produce el 504. Lo que cambió es que ese 504 ya no se
-> convierte en dinero contado dos veces.
+> **Estado.** La **parte A** (bitácora § 139) puso la red de seguridad del recaudo. La **parte B**
+> (§ 153) acotó la reconexión: el pago contesta en unos 18 s aunque el router no responda, y lo
+> que falte lo termina `billing:reconcile-reconnections`.
 >
 > - **Idempotencia.** `payments.client_request_id` con índice único por tenant. *Registrar
 >   Recaudo* genera la clave al abrir el formulario y la reenvía en cada reintento. Un reenvío
@@ -2800,8 +2799,9 @@ guardar y editar.
 > hiciera falta más, el camino es un bloqueo por cliente durante el registro, no endurecer la
 > consulta.
 >
-> **Parte B (pendiente):** acotar el intento de reconexión con un presupuesto de tiempo y dejar
-> el resto al failover. Ver la recomendación de abajo, que sigue vigente.
+> **Parte B (hecha):** ojo con la recomendación de abajo, que nombra el comando equivocado.
+> `billing:reconcile-suspensions` **re-corta**; el que reconecta es
+> `billing:reconcile-reconnections`.
 
 El preflight (§ 72) quita el 504 del caso que lo disparó —el router sin configurar— y la guarda
 del servicio compartido (§ 74) lo quita de las otras cinco puertas. Pero el camino feliz no
@@ -3323,6 +3323,31 @@ hasta que alguien re-aplique el de L2TP o agregue la regla a mano.
 comentario o que la regla acepte las dos redes. (2) Que `router:probe-overlay` (o *Verificar VPN*)
 lea las reglas `ISPWatch-CORE-MGMT` del router y avise si ninguna cubre la red del túnel que se usa.
 
+### 📋 P-149 · Un router que calla o cierra la conexión se lee como éxito
+
+`MikroTikApiProtocol::readUntilDoneWithError()` devuelve «sin error» tras 100 lecturas vacías, y
+`readAllRecords()` devuelve `[]` si el equipo no contesta. Arriba eso se lee como «corte aplicado»
+o «ya estaba activo». Encontrado en KAN-128, parte B (§ 153).
+
+En la **reconexión** ya no pasa con un router **mudo**: al vencer el plazo se lanza una excepción.
+Sigue pasando:
+- en los **cortes**, que no llevan plazo (y que esa tarea no podía tocar);
+- en cualquiera de los dos si el equipo **cierra** la conexión a mitad de la respuesta.
+
+**Recomendación.** Que las dos lecturas distingan «llegó `!done`» de «se acabó», como ya hace
+`readAllRecordsWithStatus()` con `connection_closed`, y que el corte y la reconexión traten lo
+segundo como fallo.
+
+### 📋 P-150 · Con varios routers caídos, el reconciliador atiende dos clientes por corrida
+
+La corrida de `billing:reconcile-reconnections` dura como mucho 200 s y cada intento contra un
+router mudo gasta 90 s. Si se cae un router con 30 clientes pendientes, cada pasada intenta dos y
+los demás esperan turno (§ 153). Nadie se pierde, porque lo intentado entra en backoff, pero un
+cliente de **otro** router sano puede esperar detrás de ellos.
+
+**Recomendación.** Tras el primer agotamiento por tiempo contra un router, saltar sus demás
+clientes en esa corrida.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3429,7 +3454,7 @@ lea las reglas `ISPWatch-CORE-MGMT` del router y avise si ninguna cubre la red d
 | **P-52** | `ticket_close_override` no se repartió a ningún rol: el cierre especial es inalcanzable | Un ticket sin causa confirmada no se puede cerrar por ninguna vía hasta que alguien marque el permiso | 🟠 Media | 📋 Pendiente · **decisión del cliente**: a qué rol se le da (§ 18 lo sitúa en el Supervisor) |
 | **P-50** | Cinco de las diez reglas de cierre del § 15 no son exigibles: faltan infraestructura «no aplica», validación del cliente separada de la restauración técnica y el seguimiento de solución temporal / pendiente de tercero | Un ticket puede cerrarse con menos evidencia de la que el requerimiento pide; **F1-10 queda parcial** | 🟠 Media | 🟡 **Parcial**: la regla 5 (prueba final o justificación) quedó cubierta por el **PR F2** el 2026-09-25 |
 | **P-51** | La matriz de transiciones vive en PHP, no en base de datos | Cambiar una transición exige desplegar. Deliberado mientras D-13 siga sin resolver | 🟢 Baja | 📋 Aceptada a conciencia (2026-09-19) |
-| **P-54** | La reconexión al pagar abre dos sesiones SSH dentro de la petición, y el recaudo no avisa de pagos repetidos | Con un router lento vuelve el 504 del mostrador, y sin idempotencia eso es dinero cobrado dos veces | 🟠 Alta | 🟡 **Parcial**: la parte A (idempotencia por `client_request_id` + aviso de pago repetido) quedó hecha el 2026-11-30 (KAN-128, § 139). Falta la parte B: acotar el intento de reconexión. El aviso no es atómico, a conciencia |
+| **P-54** | La reconexión al pagar abre dos sesiones SSH dentro de la petición, y el recaudo no avisa de pagos repetidos | Con un router lento vuelve el 504 del mostrador, y sin idempotencia eso es dinero cobrado dos veces | 🟠 Alta | ✅ Resuelto: parte A (idempotencia + aviso) el 2026-11-30 (§ 139) y parte B (reconexión con plazo de 18 s) el 2026-12-09 (§ 153). El aviso no es atómico, a conciencia |
 | **P-55** | El `unique(device_id)` de `installation_equipment` («un equipo, una casa») quedaria con un agujero al registrar equipos instalados desde un ticket | Un mismo equipo fisico podria figurar instalado en una casa y entregado en otra sin que nada lo impida | 🟠 Media | ✅ **Resuelto 2026-09-24** (§ 78): el unique se relajo a indice normal y el invariante paso a `inventory_device.status` + `customer_id`, que es UNA fila por aparato, comprobado en las CUATRO rutas que pueden dejar un equipo en un cliente |
 | **P-56** | `SupportEdit.vue` sigue eligiendo tecnico filtrando la lista por NOMBRE de rol (`'técnico' \|\| 'tecnico'`) | Un tenant que llame «Campo» a su rol tecnico se queda sin candidatos, y la pantalla no explica por que | 🟡 Baja | ✅ **Resuelto 2026-11-23 (§ 129)**: Crear, Editar y el filtro de la lista toman «técnico» de `can_intervene` (`ticket_intervene` efectivo) que calcula `GET /support/staff-options`; el nombre del rol ya no cuenta |
 | **P-58** | Borrar un equipo del inventario deja sin serial su linea historica de `installation_equipment` (`device_id` es `SET NULL`) | La hoja de aquella instalacion conserva marca y modelo pero pierde el serial; el kardex si lo conserva congelado. En `ticket_equipment` esto SI se frena, y la asimetria es consciente | 🟡 Baja | 📋 Pendiente · decidir si el guard de borrado se extiende a `installation_equipment` o si el serial se congela en la linea, como ya hace el kardex |
@@ -3511,6 +3536,8 @@ lea las reglas `ISPWatch-CORE-MGMT` del router y avise si ninguna cubre la red d
 | **P-145** | Suspender/Activar muestra aviso verde aunque el router no haya aplicado el cambio (`success: false` ignorado en `Customers.vue`) | El operador cree que cortó y el cliente sigue navegando hasta el reconciliador | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 152): aviso amarillo con el motivo real del router |
 | **P-146** | WireGuard apagado (§ 150) con tres huecos sin cerrar: «Verificar VPN» solo mira L2TP, el transporte no se ve en pantalla, objetos `ISPWatch-WG` en el CORE | Si alguien lo reenciende, se repite lo de Tocaima | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 151): verificación por transporte, transporte en la ficha y `vpn:wireguard-residue` |
 | **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | ✅ Resuelta 2026-12-07 (§ 151): no afirma el reset y revisa primero la dirección |
+| **P-149** | Un router que calla o cierra la conexión se lee como éxito | Un corte puede darse por aplicado sin estarlo (hallado en § 153) | 🟡 Media | 📋 Pendiente · la reconexión ya no cae en esto con un router mudo |
+| **P-150** | Con varios routers caídos, `billing:reconcile-reconnections` atiende dos clientes por corrida | Un cliente de un router sano puede esperar detrás de los de uno caído | 🟢 Baja | 📋 Pendiente · saltar el resto del router tras el primer agotamiento |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |

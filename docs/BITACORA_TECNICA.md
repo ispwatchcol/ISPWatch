@@ -12674,3 +12674,55 @@ texto no lleva usuario ni contraseña: el comando de ssh-exec no se incluye.
   otro error → tal cual.
 - `CoreSshExecTest` (+1): el timeout no dice «Lo más probable» y revisa el firewall antes que la
   dirección.
+
+## 153. El pago contesta a tiempo aunque el router no (KAN-128, parte B) — 2026-12-09
+
+**Qué pasaba.** `POST /billing/payments` reconecta al cliente dentro de la misma petición. Son
+hasta ocho esperas de red en serie: con el router mudo, 45–80 s; con el CORE mudo, unos 122 s; y
+el tope que permitía el código pasaba de 1.000 s (100 lecturas de 10 s). El gateway corta a los
+60 s con un 504. La parte A (§ 139) evitó que eso cobrara dos veces; el cajero seguía sin ver el
+resultado.
+
+**Qué cambió.**
+- **Un plazo para todo el intento** (`App\Support\TimeBudget`): 18 s al pagar, 90 s en segundo
+  plano. Medido en el navegador con el CORE y el router mudos: **18,3 s**.
+- Si vence: pago guardado, desenlace nuevo `pendiente_en_curso`, y la fila `UNSUSPEND` queda
+  `failed` con `next_retry_at` a 2 min. La recoge `billing:reconcile-reconnections`, que pasó de
+  cada hora a **cada 5 min**.
+- **Un candado por cliente para todas las puertas** (`ReconnectionLock`). Acciones masivas y la
+  ficha reconectaban sin candado. Vence a los (plazo + 60 s) en vez de a los 60 s fijos, que
+  podían caducar con la sesión viva, y ya no se espera por él.
+- **La BD primero.** El cliente queda activo antes del SSH. Antes, `reconcile-suspensions` podía
+  volver a cortarlo mientras se hablaba con el router.
+- **«Reconexión pendiente»** en la ficha y en el listado mientras el equipo no confirme; si se
+  agotan los intentos, también en Acciones masivas y como alerta en `/health`.
+
+**Lo que se encontró por el camino.**
+- El enunciado pedía que terminara la reconexión `reconcile-suspensions`. Ese **re-corta**; el que
+  reconecta es `reconcile-reconnections`.
+- **Un router mudo se leía como éxito**: el protocolo toma la falta de respuesta por «sin error».
+  Acortar los timeouts sin más lo habría hecho **más** frecuente, así que al vencer se lanza una
+  excepción. En los cortes sigue pasando: P-149.
+- `openLogFor()` reutilizaba una fila `UNSUSPEND` vieja aunque después hubiera un corte. Su id
+  quedaba por detrás y el reconciliador la daba por superada: esa reconexión no se completaba
+  nunca. Ahora se abre una fila nueva.
+- `phpseclib` puede esperar `default_socket_timeout` (60 s) leyendo un SSH mudo, sin mirar su
+  propio reloj. Con plazo activo se baja a 3 s durante la conexión.
+
+**Decisiones.**
+- **En el mismo proceso, no en cola.** Con cola y sin worker, cada pago esperaría el plazo entero
+  y nunca lo intentaría.
+- **La corrida del reconciliador tiene su propio tope (200 s)**, menor que su candado (4 min), y
+  sólo empieza un intento si caben sus 90 s. Sin eso, con varios routers caídos arrancaría otra
+  corrida en paralelo: la trampa del § 89. Consecuencia aceptada: P-150.
+- **Va la última en `routes/console.php`.** Las tareas de un mismo minuto corren en serie.
+- **`/health` avisa con 200, no con 503.** El router apagado de un cliente no es una caída, y un
+  centinela en rojo fijo taparía la de verdad.
+- **Un `ssh-exec` sano puede pasar de 15 s.** Esos routers saldrán «en curso» y se completarán a
+  los 5–7 min.
+- **Sin migración y sin variables de entorno**: `outcome` ya era texto libre de 40.
+
+**Pruebas.** `TimeBudgetTest` (6), `SilentRouterTest` (2, sockets reales que nunca contestan) y
+`BoundedReconnectionTest` (20, con reloj falso). Se actualizó `ReconcileReconnectionsTest`, que
+fijaba la frecuencia horaria. Recorrido de navegador `tests/Browser/reconexion-acotada.mjs`, con
+un simulador del protocolo de RouterOS.

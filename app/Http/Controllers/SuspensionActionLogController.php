@@ -85,6 +85,9 @@ class SuspensionActionLogController extends Controller
                 ->where('status', SuspensionActionLog::STATUS_FAILED)
                 ->where('attempts', '>=', $max)
                 ->count(),
+            // De los anteriores, los que importan primero: el cliente figura
+            // activo (pagó) y el router nunca confirmó que lo reconectó.
+            'reconnections_manual' => (clone $base)->openReconnections()->exhausted()->count(),
             'ready_now'    => (clone $base)
                 ->where('status', SuspensionActionLog::STATUS_FAILED)
                 ->where('attempts', '<', $max)
@@ -117,6 +120,7 @@ class SuspensionActionLogController extends Controller
 
         return response()->json([
             'success' => $success,
+            'message' => $success ? null : $this->provisioningService->lastError(),
             'log'     => $log->fresh()->load([
                 'customer:id,user_name',
                 'customer.customerProfile:user_id,name,last_name',

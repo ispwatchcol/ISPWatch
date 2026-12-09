@@ -1561,27 +1561,32 @@ reactivateIfCleared()                ← nunca lanza; el pago ya está guardado
         │
         ├── ¿cortado? ¿sin vencidas?  → si no: no_aplica / ya_reactivado
         │
+        ├── BD: cliente activo        ← ANTES de hablar con el equipo (KAN-128)
         ▼
-attemptReconnection()
+attemptReconnection()                ← TODO dentro de un plazo: 18 s (90 s en segundo plano)
         │
+        ├── ReconnectionLock         ← una reconexión por cliente a la vez; si está
+        │                              tomado no espera → pendiente_en_curso
         ├── ReconnectionPreflight    ← ¿se PUEDE operar este equipo?
         │     router asignado · configurado en la sede · activo y sin falla
         │     general · con credenciales · IP del cliente · dirección a la que discar
         │        └── si algo falta → pendiente_* SIN tocar el equipo
         │
-        ├── Cache::lock por cliente  ← una reconexión por servicio a la vez
-        │     └── RouterProvisioningService::unsuspendCustomer()
-        │             true  → reactivado_automaticamente
-        │             false → pendiente_error_mikrotik
+        ├── RouterProvisioningService::unsuspendCustomer()
+        │             true                   → reactivado_automaticamente
+        │             false                  → pendiente_error_mikrotik
+        │             false y venció el plazo → pendiente_en_curso
         ▼
 recordReconnectionOutcome()          ← estampa el motivo en suspension_action_logs
+        ▼
+billing:reconcile-reconnections      ← cada 5 min, termina lo que quedó en curso
 ```
 
 **Tres piezas nuevas**, ninguna con tabla propia:
 
 | Pieza | Responsabilidad |
 |---|---|
-| `App\Support\ReconnectionOutcome` | El vocabulario cerrado: 8 códigos, cada uno con su motivo legible y su acción recomendada. Sin IPs ni credenciales: se pinta en pantalla |
+| `App\Support\ReconnectionOutcome` | El vocabulario cerrado: 9 códigos, cada uno con su motivo legible y su acción recomendada. Sin IPs ni credenciales: se pinta en pantalla |
 | `App\Services\ReconnectionPreflight` | Decide si el equipo es operable **antes** de abrir nada contra él |
 | `suspension_action_logs.outcome` | Dónde persiste el motivo. Columna nueva en la tabla que ya llevaba el ciclo de cortes |
 
@@ -1595,6 +1600,30 @@ como «el equipo está caído» y se va a auditar un router que está perfectame
 *motivo* en un vocabulario que se pueda contar y filtrar; `reason` responde otra pregunta y
 `error_message` es texto libre del RouterOS. Su `router_id` ya era nullable, así que el caso que
 no dejaba ningún rastro —cliente sin equipo asignado— por fin queda escrito.
+
+#### El plazo: por qué el pago no espera al router (KAN-128, parte B)
+
+Reconectar son hasta ocho esperas en serie (API del CORE, SSH del CORE, túnel, API del cliente,
+`ssh-exec`), cada una con su timeout. Sumaban 45–80 s con un router mudo y más de 120 s con el
+CORE mudo; el gateway corta a los 60 s con un 504.
+
+`App\Support\TimeBudget` fija **un solo plazo** arriba y las capas que esperan en un socket
+(`MikroTikApiProtocol`, `MikroTikConnectionManager`, `SshTunnelManager`) preguntan cuánto queda.
+Al vencer se **lanza** `TimeBudgetExceeded`; no se devuelve vacío, porque el protocolo de
+RouterOS lee el silencio como «sin error» y un router mudo pasaría por reconectado. **Sin un
+plazo activo la clase no hace nada**: cortes, altas y acciones masivas de corte no cambian.
+
+| Decisión | Alternativa descartada |
+|---|---|
+| Plazo en el mismo proceso | Cola con espera: sin worker vivo, cada pago esperaría el plazo entero y **nunca** lo intentaría |
+| Un plazo compartido | Un timeout por comando: son ocho en serie; o suman más de 25 s, o quedan tan cortos que fallan routers sanos |
+| El candado no se suelta al cortar por tiempo (60 s de gracia) | Soltarlo: el `ssh-exec` puede seguir vivo dentro del CORE y el siguiente intento abriría otra sesión en paralelo |
+| La corrida del reconciliador tiene su propio tope (200 s) y sólo empieza un intento si caben 90 s | Sin tope: pasaría del candado de 4 min y arrancaría otra en paralelo |
+
+Como la BD se pone en activo aunque el router no conteste, **«Activo» puede ser media verdad**.
+`SuspensionActionLog::scopeOpenReconnections()` es la única definición de «el último movimiento
+del cliente es una reconexión sin confirmar», y la usan la ficha, el listado, el panel de
+failover y `/health`.
 
 #### La misma pregunta, en las seis puertas (2026-09-23)
 
@@ -1721,7 +1750,7 @@ Definido en `routes/console.php`. Requiere `schedule:run` cada minuto en el serv
 | Cada hora | `billing:retry-failed` | Sólo procesa filas con `next_retry_at` vencido |
 | Cada hora | `billing:auto-cut` | Gate por `cut_day` + `cut_time` de cada router |
 | Cada hora | `billing:reconcile-suspensions` | Failover DB ⇄ RouterBoard |
-| Cada hora | `billing:reconcile-reconnections` | Failover de reconexiones (P-29) |
+| Cada 5 min | `billing:reconcile-reconnections` | Failover de reconexiones (P-29) y de lo que un pago no alcanzó (KAN-128). `withoutOverlapping(4)`; la corrida se corta sola a los 200 s. Va la última del archivo porque las tareas de un mismo minuto corren en serie |
 | Cada hora | `billing:send-reminders` | `withoutOverlapping(55)`; idempotente por ciclo |
 | Diario 06:00 | `billing:verify-monthly` | Auditoría *no-show* de facturación |
 | Diario 07:00 | `billing:verify-cuts` | Auditoría *no-show* de cortes |
@@ -2446,7 +2475,8 @@ reiniciar no arregla una contraseña equivocada. Se obtendría un ciclo de reini
 de un servicio degradado que al menos puede explicar qué le pasa.
 
 `/health` informa; no dispara reinicios. Devuelve 503 y el detalle por componente para
-que un humano sepa dónde mirar sin entrar al panel.
+que un humano sepa dónde mirar sin entrar al panel. Lo que necesita a una persona pero no es
+una caída (hoy, las reconexiones agotadas) va en `alerts` y no cambia el 200.
 
 ### 16.3 Por qué el chequeo profundo va sin middleware
 

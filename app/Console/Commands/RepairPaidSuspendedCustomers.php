@@ -106,7 +106,10 @@ class RepairPaidSuspendedCustomers extends Command
                 continue;
             }
 
-            $result = $this->billing->reactivateIfCleared((int) $profile->user_id);
+            $result = $this->billing->reactivateIfCleared((int) $profile->user_id, [
+                'source'     => 'repair',
+                'background' => true,
+            ]);
 
             if ($result['reactivated'] && $result['router_ok']) {
                 $reconnected++;

@@ -583,8 +583,8 @@ Dos invariantes más que conviene no romper:
   `CustomerProfile::BILLABLE_SERVICE_STATUSES`, el mismo vocabulario del ciclo mensual.
 - **La BD se corrige aunque el router falle.** Deliberado: dejar `status = false` en alguien
   que ya pagó garantiza que el reconciliador lo re-corte. El fallo se reporta en
-  `reactivation.router_ok` y queda como `UNSUSPEND/failed`. Lo reintenta cada hora
-  `billing:reconcile-reconnections` (P-29), que pasa por `attemptReconnection()` igual que el
+  `reactivation.router_ok` y queda como `UNSUSPEND/failed`. Lo reintenta (cada 5 min, con el
+  backoff de cada fila) `billing:reconcile-reconnections` (P-29), que pasa por `attemptReconnection()` igual que el
   pago: si cambias el preflight o el candado, cambian los dos caminos a la vez.
 
 El aviso previo al cobro sale de `suspensionStatusFor()`, que evalúa **las mismas dos
@@ -972,7 +972,7 @@ lanza nunca, y su resultado viaja en la respuesta. Si falla, el endpoint **sigue
 `201`**: un `500` haría creer al cajero que el pago no entró, y volvería a cobrarlo.
 
 **El desenlace se nombra, no se deduce.** Usa `App\Support\ReconnectionOutcome`, un vocabulario
-cerrado de ocho códigos (uno de éxito, `ya_reactivado`, `no_aplica` y cinco `pendiente_*`). Cada
+cerrado de nueve códigos (uno de éxito, `ya_reactivado`, `no_aplica` y seis `pendiente_*`). Cada
 código trae su `message()` para el operador y su `action()` con la acción recomendada.
 
 Tres reglas al tocar este camino:
@@ -1004,6 +1004,29 @@ El reintento manual (`POST /api/billing/customers/{id}/retry-reconnection`) exig
 RouterBoard son atribuciones distintas. Va con candado por cliente (`409` si ya hay uno en
 curso), porque dos procesos escribiendo la misma lista del RouterBoard es la carrera que
 produce falsos positivos.
+
+#### La reconexión tiene un plazo (KAN-128, parte B)
+
+`attemptReconnection()` corre entera dentro de `TimeBudget::run()`: 18 s cuando hay un cajero
+esperando, 90 s con `['background' => true]`. Los números están en `config/billing.php`, sin
+variables de entorno a propósito: el pago promete menos de 25 s y la corrida del reconciliador
+tiene que caber en su candado, así que se mueven juntos.
+
+- **Si agregas una espera de red en la reconexión**, pásala por `TimeBudget::cap($timeout)` o
+  llama a `TimeBudget::check()`. Una espera que no pregunta vuelve a dejar el pago sin tope. Sin
+  plazo activo `cap()` devuelve lo mismo que recibe, así que no afecta a los cortes.
+- **Nunca conviertas el vencimiento en «vacío».** Se lanza porque el protocolo lee el silencio
+  como éxito.
+- **Muchas capas atrapan `\Throwable`** y devuelven `success: false`. Por eso la verdad se decide
+  arriba: un `true` es reconectado aunque llegara tarde; un `false` con el plazo vencido es
+  `pendiente_en_curso`.
+- **Una puerta nueva que reconecte** pasa por `unsuspendCustomer()`, que toma `ReconnectionLock`
+  solo. Para saber si está ocupado usa `ReconnectionLock::busy()`, que mira sin tomarlo.
+- **Para pintar el estado de un cliente** usa `SuspensionActionLog::openReconnections()` +
+  `pendingSummary()`. `status = true` no alcanza.
+
+En pruebas, `TimeBudget::useClock()` permite un router «colgado 60 s» que tarda cero
+(`BoundedReconnectionTest`); los sockets de verdad los cubre `SilentRouterTest`.
 
 > **Al testear este camino, los routers de prueba necesitan credenciales y dirección.** Antes
 > daba igual qué llevara la fila porque `RouterProvisioningService` iba mockeado entero; ahora
@@ -1665,6 +1688,14 @@ producción (`ASSET_URL= VITE_API_URL= npx vite build`) y se corre con
 `node tests/Browser/rescate-facturacion.mjs`. Deja las capturas en
 `storage/app/e2e/rescate-facturacion/`. En Windows, el `php` de Herd es un `.bat`: el script
 resuelve el `php.exe` real con `PHP_BINARY`, o con `PHP_BIN` si se lo das.
+
+**Recorrido de navegador de la reconexión acotada (§ 153).** `tests/Browser/reconexion-acotada.mjs`
+es autocontenido como el anterior y además levanta, en el mismo proceso de Node, un **simulador
+del protocolo API de RouterOS** que puede estar mudo o sano. Todas las `MIKROTIK_*` del backend
+apuntan a 127.0.0.1: nada llega al CORE. Paga un cliente cortado con todo mudo, mide que conteste
+en menos de 25 s, corre el reconciliador a su hora y comprueba que la misma pantalla se actualice.
+Tarda unos tres minutos porque las esperas son las reales. El simulador sirve para probar
+cualquier otra cosa contra un router lento.
 
 **Recorrido de navegador de los filtros por columna (§ 147).** `tests/Browser/inventario-filtros-columna.mjs`
 recorre las cajas por columna de *Equipos y existencias*: un serial en minúsculas, un pedazo de

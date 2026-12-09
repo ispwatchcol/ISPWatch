@@ -170,6 +170,19 @@ class CustomerProfileController extends Controller
             )
             ->get();
 
+        // «Activo» en la base no siempre es activo en el router: el pago activa
+        // al cliente aunque el equipo no conteste (KAN-128). Una sola consulta
+        // para toda la lista.
+        $pending = \App\Models\SuspensionActionLog::openReconnections()
+            ->whereHas('customer', fn ($q) => $q->where('tenant_id', $tenantId))
+            ->get()
+            ->keyBy('customer_id');
+
+        $customers->each(fn ($customer) => $customer->setAttribute(
+            'reconnection',
+            $pending->get($customer->user_id)?->pendingSummary()
+        ));
+
         return response()->json($customers);
     }
 
@@ -704,6 +717,12 @@ class CustomerProfileController extends Controller
             'last_ip'        => $customer->last_ip,
             'retired_at'     => $customer->retired_at,
             'retired_reason' => $customer->retired_reason,
+            // Reconexión que el router no confirmó, o null. La ficha la muestra
+            // junto al estado: «Activo» a secas sería media verdad.
+            'reconnection'   => \App\Models\SuspensionActionLog::openReconnections()
+                ->where('customer_id', $customer->user_id)
+                ->first()
+                ?->pendingSummary(),
         ]);
     }
 

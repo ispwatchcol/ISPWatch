@@ -41,6 +41,14 @@ final class ReconnectionOutcome
     /** Se intentó y el equipo respondió con error o no respondió. */
     public const PENDIENTE_ERROR_MIKROTIK = 'pendiente_error_mikrotik';
 
+    /**
+     * El router no contestó dentro del tiempo que la pantalla puede esperar, o
+     * ya hay otra reconexión del mismo cliente corriendo. A diferencia de los
+     * demás pendientes NO pide ir a hacer nada: la termina sola
+     * `billing:reconcile-reconnections` (KAN-128, parte B).
+     */
+    public const PENDIENTE_EN_CURSO = 'pendiente_en_curso';
+
     /** No había nada que reconectar (no estaba cortado, o sigue debiendo). */
     public const NO_APLICA = 'no_aplica';
 
@@ -57,6 +65,7 @@ final class ReconnectionOutcome
         self::PENDIENTE_ROUTER_NO_DISPONIBLE,
         self::PENDIENTE_CONFIGURACION_INCOMPLETA,
         self::PENDIENTE_ERROR_MIKROTIK,
+        self::PENDIENTE_EN_CURSO,
     ];
 
     /** ¿Este desenlace exige que alguien vaya y haga algo? */
@@ -92,6 +101,10 @@ final class ReconnectionOutcome
                 'El pago quedó registrado, pero la reactivación automática quedó PENDIENTE: '
                 . 'no se pudo completar la comunicación con el router del cliente.',
 
+            self::PENDIENTE_EN_CURSO =>
+                'El router está tardando en responder. La reconexión sigue en curso y ISPWatch la '
+                . 'completa solo; normalmente tarda unos minutos.',
+
             self::YA_REACTIVADO =>
                 'El cliente ya estaba reactivado antes de este pago. No se requirió ninguna acción en el router.',
 
@@ -123,6 +136,9 @@ final class ReconnectionOutcome
                 'Verifica la conexión con el router y reintenta la reconexión desde '
                 . 'Acciones masivas → reconexiones pendientes, o reconecta manualmente al cliente.',
 
+            self::PENDIENTE_EN_CURSO =>
+                'No hace falta registrar el pago otra vez. Consulta el estado en un momento.',
+
             default => '',
         };
     }
@@ -137,6 +153,7 @@ final class ReconnectionOutcome
             self::PENDIENTE_ROUTER_NO_DISPONIBLE     => 'Router no disponible',
             self::PENDIENTE_CONFIGURACION_INCOMPLETA => 'Configuración incompleta',
             self::PENDIENTE_ERROR_MIKROTIK           => 'Error de comunicación',
+            self::PENDIENTE_EN_CURSO                 => 'Reconexión en curso',
             self::YA_REACTIVADO                      => 'Ya estaba reactivado',
             self::NO_APLICA                          => 'No aplica',
             default                                  => '',
@@ -147,7 +164,7 @@ final class ReconnectionOutcome
      * El bloque que viaja al navegador. Deliberadamente SIN ip, usuario,
      * contraseña ni `error_message` del equipo: esto se pinta en pantalla.
      *
-     * @return array{outcome:string,label:string,pending:bool,message:string,action:string}
+     * @return array{outcome:string,label:string,pending:bool,in_progress:bool,message:string,action:string}
      */
     public static function describe(?string $outcome): array
     {
@@ -157,6 +174,8 @@ final class ReconnectionOutcome
             'outcome' => $outcome,
             'label'   => self::label($outcome),
             'pending' => self::isPending($outcome),
+            // Pendiente, pero sin nada que hacer: se completa sola.
+            'in_progress' => $outcome === self::PENDIENTE_EN_CURSO,
             'message' => self::message($outcome),
             'action'  => self::action($outcome),
         ];

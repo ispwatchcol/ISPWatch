@@ -8,6 +8,8 @@ use App\Models\Invoice;
 use App\Models\CustomerProfile;
 use App\Models\Router;
 use App\Models\SuspensionActionLog;
+use App\Support\ReconnectionOutcome;
+use App\Support\TimeBudget;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\Log;
 
@@ -434,9 +436,20 @@ class OverdueSuspensionService
      * @param bool $dryRun  Sólo informa, nunca toca la RB
      * @param bool $force   Ignora backoff y agotados (nunca el intento en curso)
      * @param int|null $tenantId  Sólo un tenant (null = todos; lo usa el planificador)
-     * @return array  [scanned, reconnected_ok, reconnect_failed, skipped_*, would_reconnect]
+     * @param float|null $maxSeconds  Tope de la corrida entera (null = sin tope): se
+     *        atiende lo más antiguo primero, sólo se empieza un intento si cabe
+     *        ENTERO y el resto queda en `deferred` para la corrida siguiente.
+     *        Nadie se queda sin turno: lo que se intentó y falló entra en backoff.
+     * @return array  [scanned, reconnected_ok, reconnect_failed, skipped_*, deferred, would_reconnect]
      */
-    public function reconcileReconnections(?int $routerId = null, bool $dryRun = false, bool $force = false, ?int $tenantId = null): array
+    public function reconcileReconnections(?int $routerId = null, bool $dryRun = false, bool $force = false, ?int $tenantId = null, ?float $maxSeconds = null): array
+    {
+        $run = fn () => $this->runReconnectionReconcile($routerId, $dryRun, $force, $tenantId);
+
+        return $maxSeconds === null ? $run() : TimeBudget::run($maxSeconds, $run);
+    }
+
+    private function runReconnectionReconcile(?int $routerId, bool $dryRun, bool $force, ?int $tenantId): array
     {
         $stats = [
             'scanned'            => 0,
@@ -448,6 +461,7 @@ class OverdueSuspensionService
             'skipped_exhausted'  => 0,
             'skipped_in_flight'  => 0,
             'skipped_external'   => 0, // router gestionado por un AAA externo
+            'deferred'           => 0, // no cupo en esta corrida; queda para la siguiente
             'would_reconnect'    => 0, // dry-run only
         ];
 
@@ -482,6 +496,18 @@ class OverdueSuspensionService
 
         $staleBefore = now()->subMinutes(self::RECONNECT_PENDING_STALE_MINUTES);
 
+        // El último movimiento de cada cliente, y por él el orden: la reconexión
+        // que lleva más tiempo abierta va primero.
+        $latestLogs = SuspensionActionLog::whereIn('id', SuspensionActionLog::whereIn('customer_id', $profiles->pluck('user_id'))
+            ->groupBy('customer_id')
+            ->selectRaw('MAX(id)'))
+            ->get()
+            ->keyBy('customer_id');
+
+        $profiles = $profiles->sortBy(fn ($profile) => $latestLogs->get($profile->user_id)?->id ?? PHP_INT_MAX);
+
+        $attemptSeconds = (float) config('billing.reconnect.background_seconds');
+
         foreach ($profiles as $profile) {
             $stats['scanned']++;
 
@@ -493,9 +519,7 @@ class OverdueSuspensionService
                 continue;
             }
 
-            $latest = SuspensionActionLog::where('customer_id', $profile->user_id)
-                ->latest('id')
-                ->first();
+            $latest = $latestLogs->get($profile->user_id);
 
             if (!$latest
                 || $latest->action !== SuspensionActionLog::ACTION_UNSUSPEND
@@ -543,10 +567,20 @@ class OverdueSuspensionService
                 continue;
             }
 
-            try {
-                $outcome = $this->billingService->attemptReconnection($profile, ['source' => 'reconcile']);
+            // Sólo se empieza lo que cabe entero en lo que queda de corrida.
+            $budget = TimeBudget::active();
+            if ($budget && $budget->remaining() < $attemptSeconds) {
+                $stats['deferred']++;
+                continue;
+            }
 
-                if ($outcome === \App\Support\ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE) {
+            try {
+                $outcome = $this->billingService->attemptReconnection($profile, ['source' => 'reconcile', 'background' => true]);
+
+                if ($outcome === ReconnectionOutcome::PENDIENTE_EN_CURSO) {
+                    // El cajero o Acciones masivas la tienen tomada ahora mismo.
+                    $stats['skipped_in_flight']++;
+                } elseif ($outcome === ReconnectionOutcome::REACTIVADO_AUTOMATICAMENTE) {
                     $stats['reconnected_ok']++;
                     Log::info("Reconcile reconnections: customer {$profile->user_id} reconnected on router {$profile->router_id}.");
                 } else {

@@ -2,6 +2,8 @@
 
 namespace App\Services\MikroTik;
 
+use App\Exceptions\TimeBudgetExceeded;
+use App\Support\TimeBudget;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -12,6 +14,9 @@ use Illuminate\Support\Facades\Log;
  */
 class MikroTikApiProtocol
 {
+    /** Timeout de lectura con el que se abrió cada socket (sólo para TimeBudget). */
+    private array $readTimeouts = [];
+
     /**
      * Create a socket connection to a MikroTik router
      * 
@@ -22,6 +27,8 @@ class MikroTikApiProtocol
      */
     public function connect(string $host, int $port = 8728, int $timeout = 10)
     {
+        $timeout = TimeBudget::cap($timeout);
+
         $socket = @fsockopen($host, $port, $errno, $errstr, $timeout);
 
         if (!$socket) {
@@ -35,7 +42,8 @@ class MikroTikApiProtocol
         }
 
         stream_set_blocking($socket, true);
-        stream_set_timeout($socket, $timeout);
+        $this->setReadTimeout($socket, $timeout);
+        $this->readTimeouts[(int) $socket] = $timeout;
 
         return $socket;
     }
@@ -578,7 +586,7 @@ class MikroTikApiProtocol
      */
     public function readWord($socket): string
     {
-        $byte = @fread($socket, 1);
+        $byte = $this->readBytes($socket, 1);
         if ($byte === '' || $byte === false)
             return '';
 
@@ -589,11 +597,11 @@ class MikroTikApiProtocol
         if (($len & 0x80) == 0x00) {
             // 1 byte length
         } elseif (($len & 0xC0) == 0x80) {
-            $b2 = ord(@fread($socket, 1));
+            $b2 = ord($this->readBytes($socket, 1));
             $len = (($len & 0x3F) << 8) + $b2;
         } elseif (($len & 0xE0) == 0xC0) {
-            $b2 = ord(@fread($socket, 1));
-            $b3 = ord(@fread($socket, 1));
+            $b2 = ord($this->readBytes($socket, 1));
+            $b3 = ord($this->readBytes($socket, 1));
             $len = (($len & 0x1F) << 16) + ($b2 << 8) + $b3;
         }
 
@@ -603,7 +611,7 @@ class MikroTikApiProtocol
         $data = '';
         $remaining = $len;
         while ($remaining > 0) {
-            $chunk = @fread($socket, $remaining);
+            $chunk = $this->readBytes($socket, $remaining);
             if ($chunk === '' || $chunk === false)
                 break;
             $data .= $chunk;
@@ -614,6 +622,53 @@ class MikroTikApiProtocol
     }
 
     /**
+     * Lee del socket sin pasarse del plazo de la operación (TimeBudget).
+     *
+     * Con un plazo activo, la espera se recorta a lo que queda y al vencer se
+     * LANZA. Devolver vacío no sirve: aquí arriba «nada que leer» significa «sin
+     * error», y un router mudo acabaría pasando por reconectado.
+     *
+     * Sin plazo activo es el fread() de siempre.
+     */
+    private function readBytes($socket, int $length): string|false
+    {
+        $budget = TimeBudget::active();
+
+        if ($budget === null) {
+            return @fread($socket, $length);
+        }
+
+        TimeBudget::check();
+
+        $own  = $this->readTimeouts[(int) $socket] ?? INF;
+        $left = $budget->remaining();
+        $this->setReadTimeout($socket, min($own, $left));
+
+        $bytes = @fread($socket, $length);
+
+        if ($bytes === '' || $bytes === false) {
+            // Si el timeout que saltó era el del plazo, el plazo se acabó, diga
+            // lo que diga el reloj: en Linux la espera puede volver una fracción
+            // de milisegundo antes, y ese silencio pasaría por respuesta vacía.
+            if ($left <= $own && (stream_get_meta_data($socket)['timed_out'] ?? false)) {
+                throw new TimeBudgetExceeded();
+            }
+
+            TimeBudget::check();
+        }
+
+        return $bytes;
+    }
+
+    private function setReadTimeout($socket, int|float $seconds): void
+    {
+        $whole = (int) floor($seconds);
+
+        // Al menos 1 ms: 0 s y 0 µs sería «sin espera», no «lo mínimo».
+        stream_set_timeout($socket, $whole, max($whole === 0 ? 1000 : 0, (int) (($seconds - $whole) * 1e6)));
+    }
+
+    /**
      * Close a socket connection
      * 
      * @param resource $socket Socket to close
@@ -621,6 +676,7 @@ class MikroTikApiProtocol
     public function close($socket): void
     {
         if ($socket) {
+            unset($this->readTimeouts[(int) $socket]);
             @fclose($socket);
         }
     }

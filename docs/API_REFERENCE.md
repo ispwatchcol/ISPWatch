@@ -201,12 +201,14 @@ está protegido, tampoco conviene confirmar que existe).
   "version": "1.0.0",
   "timestamp": "2026-08-20T14:31:07-05:00",
   "failing": [],
+  "alerts": [],
   "checks": {
     "database":   { "status": "ok", "latency_ms": 14 },
     "cache":      { "status": "ok", "store": "database", "latency_ms": 9 },
     "queue":      { "status": "ok", "pending": 0, "failed": 0, "latency_ms": 6 },
     "scheduler":  { "status": "ok", "last_run_seconds_ago": 23, "latency_ms": 3 },
-    "migrations": { "status": "ok", "pending": 0, "latency_ms": 11 }
+    "migrations": { "status": "ok", "pending": 0, "latency_ms": 11 },
+    "reconnections": { "status": "ok", "needs_manual": 0, "error": null, "latency_ms": 5 }
   }
 }
 ```
@@ -232,6 +234,7 @@ está protegido, tampoco conviene confirmar que existe).
 |---|---|
 | `ok` | Verificado y operativo |
 | `fail` | Caído. Pone el conjunto en `degraded` y la respuesta en 503 |
+| `warn` | El sistema está bien, pero hay algo que una persona tiene que resolver. Sale en `alerts`; **no** cambia `status` ni el 200 |
 | `skipped` | No aplica en este entorno (la cola no usa `database`, o la base ya está caída y el resto no diría nada útil) |
 
 **Qué verifica cada uno**
@@ -243,6 +246,7 @@ está protegido, tampoco conviene confirmar que existe).
 | `queue` | Trabajos pendientes, **edad** del más viejo y fallidos. La edad importa más: mil trabajos moviéndose es carga, uno solo esperando quince minutos es un worker muerto |
 | `scheduler` | Latido de `system:heartbeat`, escrito cada minuto. Alerta por **silencio** |
 | `migrations` | Migraciones sin aplicar. Un despliegue con migraciones pendientes es código esperando columnas que no existen |
+| `reconnections` | Clientes activos cuya reconexión agotó los reintentos (KAN-128). Con uno o más: `warn`. Sólo el número: el endpoint es público. No tumba a 503 porque el router apagado de **un** cliente no es una caída del sistema, y un 503 fijo taparía la de verdad |
 
 **Configuración:** `config/health.php`. Umbrales por variable de entorno
 (`HEALTH_SCHEDULER_MAX_SILENCE`, `HEALTH_QUEUE_MAX_PENDING`, `HEALTH_QUEUE_MAX_AGE`).
@@ -376,7 +380,7 @@ Recurso base: `apiResource('customers', CustomerProfileController::class)`.
 |---|---|---|---|
 | `GET` | `/api/customers` | auth | Lista paginada |
 | `POST` | `/api/customers` | auth | Crea cliente (+ aprovisionamiento opcional) |
-| `GET` | `/api/customers/{id}` | auth | Detalle |
+| `GET` | `/api/customers/{id}` | auth | Detalle. Desde KAN-128, igual que el listado, trae `reconnection`: `null`, o la reconexión que el router no confirmó (`outcome`, `label`, `in_progress`, `message`, `action`, `attempts`, `needs_manual`, `since`, `log_id`) |
 | `PUT/PATCH` | `/api/customers/{id}` | auth | Actualiza |
 | `DELETE` | `/api/customers/{id}` | **`delete_customers`** | **Borrado completo**: filas, archivos de S3 y configuración del router. Exige motivo y confirmación (ver abajo) |
 | `GET` | `/api/customers/statistics` | auth | Estadísticas de clientes |
@@ -1523,7 +1527,8 @@ totales de la factura.
 | Método | Ruta | Descripción |
 |---|---|---|
 | `GET` | `/api/billing/payments` | Lista de pagos |
-| `POST` | `/api/billing/payments` | Registra un pago |
+| `POST` | `/api/billing/payments` | Registra un pago. Contesta en menos de 25 s aunque el router no responda |
+| `GET` | `/api/billing/payments/{id}/reconnection` | ¿Cómo va la reconexión que disparó este pago? Sólo lectura |
 | `PUT` | `/api/billing/payments/{id}` | Actualiza |
 | `DELETE` | `/api/billing/payments/{id}` | Elimina (revierte asignaciones) |
 | `GET` | `/api/billing/customers/{customerId}/balance` | Saldo del cliente |
@@ -1634,7 +1639,10 @@ El servidor evalúa en este orden:
   `original_correlation_id` = el `correlation_id` de la petición original.
 - Si esa reconexión quedó pendiente, manda lo que pasó después: si un reintento ya la
   resolvió (`SuspensionActionLog::pendingReconnectionFor()` ya no la devuelve), el desenlace
-  es `ya_reactivado`.
+  es `ya_reactivado`. Si lo que había quedado era `pendiente_en_curso`, es
+  `reactivado_automaticamente`: se reconectó por este pago, no antes.
+- Sin entrada de bitácora y con una reconexión corriendo (fila `UNSUSPEND` abierta o candado
+  tomado): `pendiente_en_curso`.
 - Sin entrada de bitácora y con el cliente todavía cortado (le quedan facturas vencidas o la
   reconexión original sigue corriendo), `was_suspended: true`, `pending: false` y un mensaje
   que lo dice, sin inventar un desenlace.
@@ -1697,7 +1705,9 @@ enlazado).
     "pending":       true,     // ← la señal que decide si se alerta
     "message":       "El pago quedó registrado, pero la reactivación automática NO se pudo ejecutar: el cliente no tiene un router asignado en su ficha de servicio.",
     "action":        "Asigna un router al cliente en su ficha de servicio y luego reintenta la reconexión, o reconéctalo manualmente en el equipo.",
+    "in_progress":   false,    // pendiente, pero se completa sola (KAN-128, parte B)
     "log_id":        4412,     // fila de suspension_action_logs; null si no hay nada pendiente
+    "next_check_at": null,     // ISO: cuándo se reintenta. Sólo con in_progress
     "can_retry":     false     // ¿este usuario puede reintentar? (execute_mass_actions)
   }
 }
@@ -1721,6 +1731,7 @@ puede reescribirse:
 | `pendiente_router_no_disponible` | `true` | Router `inactive`/`maintenance`, con `falla_general`, o sin dirección a la que discar |
 | `pendiente_configuracion_incompleta` | `true` | Faltan credenciales del equipo o IP del cliente |
 | `pendiente_error_mikrotik` | `true` | Se intentó y falló la comunicación |
+| `pendiente_en_curso` | `true` | El router no contestó en 18 s, o ya hay otra reconexión de este cliente corriendo. Único con `in_progress: true`: **no pide hacer nada**, la termina `billing:reconcile-reconnections` |
 
 Ojo con los dos booleanos heredados, que responden preguntas distintas: `reactivated` es
 «se levantó el corte en la BD» y `router_ok` es «el equipo confirmó». **Pueden diverger**, y
@@ -1732,6 +1743,15 @@ detalle técnico se queda en el log del servidor.
 
 **500** con `{"message":"No se pudo registrar el pago: ...", "correlation_id": "..."}` ante
 fallo del servicio (el pago no se registró).
+
+**`GET /api/billing/payments/{id}/reconnection`** — permiso `view_billing`, el mismo grupo que
+registrar el pago (KAN-128, parte B)
+
+Cómo va **ahora** la reconexión de ese pago, para preguntar sin recargar la página. La misma
+forma que `reactivation`, con `original_correlation_id` y `can_retry`. Sólo lee la base: sin
+red, sin SSH y sin escrituras, así que se puede consultar cada pocos segundos. Si quedó
+`pendiente_en_curso` y el equipo ya confirmó, devuelve `reactivado_automaticamente`.
+**404** si el pago es de otro tenant.
 
 **`POST /api/billing/customers/{customerId}/retry-reconnection`** — permiso
 **`execute_mass_actions`**
@@ -1758,7 +1778,8 @@ El cliente se resuelve dentro del tenant de la sesión; uno de otra sede respond
 ```
 
 **409** `{"message":"Ya hay una reconexión en curso para este cliente. Espera a que termine."}`
-— candado por cliente contra reintentos duplicados. **403** sin permiso. **404** fuera del tenant.
+— candado por cliente: lo tienen el pago, el reconciliador, Acciones masivas o la ficha, y hasta
+60 s después de un intento cortado por tiempo. **403** sin permiso. **404** fuera del tenant.
 
 **`GET /api/billing/customers/{customerId}/balance`**
 
@@ -2046,8 +2067,8 @@ Todo el bloque exige **`execute_mass_actions`**.
 | `POST` | `/api/billing/action-logs/{id}/retry` | Reintenta una |
 | `POST` | `/api/billing/action-logs/retry-all` | Reintenta todas las elegibles |
 | `GET` | `/api/billing/suspension-logs` | Cortes/reconexiones fallidos |
-| `GET` | `/api/billing/suspension-logs/stats` | Conteos por estado |
-| `POST` | `/api/billing/suspension-logs/{id}/retry` | Reintenta un corte |
+| `GET` | `/api/billing/suspension-logs/stats` | Conteos por estado. `reconnections_manual` = clientes activos cuya reconexión agotó los reintentos |
+| `POST` | `/api/billing/suspension-logs/{id}/retry` | Reintenta un corte. Si falla, `message` trae el motivo (p. ej. «ya hay una reconexión en curso…») |
 | `POST` | `/api/billing/suspension-logs/reconcile` | **Reconcilia DB ⇄ RouterBoard** |
 
 `reconcile` recorre los clientes suspendidos en la base cuyo corte no quedó confirmado en el
