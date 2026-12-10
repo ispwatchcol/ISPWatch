@@ -317,7 +317,7 @@ ISPWatch/
 | `app/Services` | Lógica de negocio y orquestación | La mayoría de los cambios funcionales |
 | `app/Services/MikroTik` | Todo lo que habla RouterOS. **Un manager por recurso** | Al tocar la integración de red |
 | `app/Traits` | Comportamiento transversal (multi-tenancy, secuencias) | Rara vez |
-| `database/migrations` | Evolución del esquema. **Siempre `migrate:both`** | Al cambiar el esquema |
+| `database/migrations` | Evolución del esquema. En local, `migrate` sólo en `ispwatch_dev`; `public` migra al desplegar | Al cambiar el esquema |
 | `resources/js/pages` | Una página = una ruta del SPA | UI |
 | `resources/js/services/api` | Cliente HTTP por dominio | Al añadir endpoints |
 | `resources/views/documents` | Plantillas Blade de PDF y sus *shells* | Al cambiar documentos legales |
@@ -352,7 +352,7 @@ ISPWatch/
 | `PruneTrafficHistory.php` | `traffic:prune {--days=30}` | Poda muestras finas |
 | `VerifyVpnTunnels.php` | `vpn:verify-tunnels {--stale=15} {--no-mail}` | Salud del túnel por router: `last-handshake` en WireGuard, `/ppp active` en L2TP. Solo lee |
 | `CleanWireguardResidue.php` | `vpn:wireguard-residue {--apply} {--stale=60}` | Lista lo que ISPWatch dejó de WireGuard en el CORE; con `--apply` retira lo suyo sin uso (§ 151). Las reglas, en `App\Support\WireguardResidue` |
-| `MigrateBothSchemas.php` | `migrate:both` | **Aplica migraciones a `ispwatch_dev` y `public`** |
+| `MigrateBothSchemas.php` | `migrate:both` | Migraciones en ambos esquemas. **Se niega contra Supabase** (§ 158) |
 | `SyncDevFromPublic.php` | `db:sync-dev` | Copia producción → desarrollo |
 | `FixSequences.php` | `db:fix-sequences` | Repara secuencias PostgreSQL |
 | `MigrateDocumentsToS3.php` | `documents:migrate-to-s3 {--dry-run}` | Migra documentos locales a S3 |
@@ -12907,7 +12907,7 @@ todo que un agente alucine; lo que lo reduce es que sepa dónde verificar.
 
 ---
 
-## 157. Migraciones sólo en `ispwatch_dev` desde local, y el panel de failover vuelve a cargar — 2026-11-07
+## 157. Migraciones sólo en `ispwatch_dev` desde local, y el panel de failover vuelve a cargar — 2026-12-10
 
 > Portado a `main` en KAN-129 · R3 desde `f556241` (respaldo de `develop`), donde era el § 124 del
 > 2026-11-07. `main` seguía con los dos fallos.
@@ -12923,8 +12923,7 @@ el 2026-11-04 y ahora la documentación lo dice igual. Las entradas antiguas de 
 mencionan `migrate:both` se dejan como están: registran lo que se hizo entonces.
 
 Al revisar el texto apareció otra trampa: `db:sync-dev` llama a `migrate:both --force` antes de
-copiar, salvo con `--no-migrate`. Los dos comandos se
-corrigieron en el § 158.
+copiar, salvo con `--no-migrate`. Los dos comandos se corrigieron en el § 158.
 
 ### `GET /api/billing/action-logs` fallaba en PostgreSQL justo cuando había algo que mostrar
 
@@ -12942,3 +12941,48 @@ usa nombre y apellido (`MassActions.vue`, `logCustomerName`), así que quitar `p
 nada. `tests/Feature/Billing/BillingActionLogEndpointTest.php` cubre el listado y el reintento
 (con `BillingService` simulado). En SQLite pasan con y sin el arreglo; quien los hace fallar es el
 job PostgreSQL del CI.
+
+---
+
+## 158. Cierre de KAN-129: agentes, migraciones, `is_superadmin` y por qué no hay `develop` — 2026-12-10
+
+R3, la última parte del rescate de `backup/develop-cno`. Entran `86be442` (§ 156) y `f556241`
+(§ 157). Lo demás es nuevo.
+
+### `migrate:both` se niega y `db:sync-dev` sólo migra desarrollo
+
+La salvaguarda de KAN-95 **no frenaba `migrate:both`**: mira el esquema con el que arranca el
+comando (`ispwatch_dev`), y éste salta a `public` después. Ahora pregunta por el **host**
+(`ProductionDatabaseGuard::isManagedConnection`) y termina con error.
+
+- **Negarse y no avisar**: con `--force`, o lanzado por un agente, nadie lee un aviso.
+- **`db:sync-dev` no se niega**: traer datos a desarrollo es legítimo. Sólo deja de migrar `public`,
+  y si la migración de `ispwatch_dev` falla se detiene **antes** de borrar.
+
+### `users.is_superadmin` ya tiene migración
+
+Existía en producción sin que ninguna migración la creara. `2026_12_11_000001` la crea si falta y
+no toca nada si existe; su `down()` está vacío para no borrar valores reales. `User` gana el cast
+`boolean`: sin él, SQLite devuelve `1` y el `!== true` de `SupportReportController` dejaba fuera al
+superadministrador. Los lectores de la marca no cambian.
+
+### Decisión: no se usa el flujo `develop`
+
+No se rescatan `ad76edf` ni el PR #331. **Una tarea = una rama desde `main` = un PR contra
+`main`.** Con `develop` se acumularon semanas de trabajo que nunca llegaron a `main`, y rescatarlo
+costó KAN-129 entero (R1, R2 y R3). Dos ramas largas sólo compensan si alguien hace releases, y
+aquí nadie los hacía. Lo que `develop` quería evitar (que cada merge sea un despliegue sin revisar)
+se resuelve protegiendo `main` (P-159). `tests.yml` no depende de `develop`.
+
+### Secretos en un repositorio público
+
+`.claude/settings.json` llevaba un token Bearer dentro de comandos autorizados; se quitó. No se
+reescribe el historial: lo filtrado se revoca (P-160).
+
+### Boost
+
+`browser_logs_watcher` queda apagado: inyecta un script en las páginas locales. El servicio web de
+`.do/deploy.template.yaml` declara ahora `composer install --no-dev`, como los demás componentes;
+antes dependía del valor por defecto del buildpack.
+
+**Pruebas.** `SuperadminFlagTest`, `SchemaCommandsStayInDevTest` y `BillingActionLogEndpointTest`.

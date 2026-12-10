@@ -49,7 +49,8 @@ instalaciones, inventario, tickets de soporte y una API para integradores (`/api
    migraciones en el despliegue (job `migrate` *PRE_DEPLOY* de App Platform, `php artisan migrate
    --force`, en cada push a `main`). Nunca seeders sobre `public`. No escribas datos con
    `tinker` sin que el usuario lo pida. `ProductionDatabaseGuard` frena comandos de consola contra
-   `public`; no lo saltes con `ISPWATCH_ALLOW_PRODUCTION_DB`.
+   `public`; no lo saltes con `ISPWATCH_ALLOW_PRODUCTION_DB`. Tampoco
+   por conectores externos (el MCP de Supabase): `public` no se consulta ni se escribe.
 3. **Migraciones:** portables a SQLite (lo exclusivo de PostgreSQL va tras
    `DB::getDriverName() === 'pgsql'`) e idempotentes (`Schema::hasColumn/hasTable`).
 4. **Tests:** `php artisan test` corre en SQLite `:memory:`; el CI repite en PostgreSQL 16 +

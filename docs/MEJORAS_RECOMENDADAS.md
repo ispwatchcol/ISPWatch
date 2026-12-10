@@ -208,7 +208,7 @@ Es idempotente: un valor que ya descifra se deja intacto. Los casts se activaron
 > con `data.password_rb` y lo reenvía al guardar — ocultarlo habría **borrado la credencial
 > del router en la primera edición**. Anotado como pendiente **P-2**.
 
-> 🔧 **Requiere ejecución** con `migrate:both`, y **después** de rotar credenciales (C-1).
+> 🔧 **Requiere ejecución** (en producción, al desplegar), y **después** de rotar credenciales (C-1).
 
 ### ✅ A-4 · El guardián del frontend no reproducía el bypass de administrador
 
@@ -374,7 +374,7 @@ helpers `isAutomatic()` / `isManual()`. `OverdueSuspensionService` los usa en su
 de decisión.
 
 Se añade además `2026_07_31_000001_ensure_cut_type_catalog_rows`, que garantiza el catálogo
-en todos los esquemas **por migración y no por seeder**: `migrate:both` nunca siembra
+en todos los esquemas **por migración y no por seeder**: los seeders nunca corren en
 `public`, así que un catálogo que sólo exista por seeder puede acabar vacío en producción.
 
 ---
@@ -1892,9 +1892,8 @@ deja de haber un paso manual que olvidar.
 >
 > **Deriva de esquema encontrada de paso:** `users.is_superadmin` existe en producción
 > (BASE_DATOS.md) pero **ninguna migración la crea**. En una base nueva, o en las pruebas, no
-> existe, y `$user->is_superadmin` es `null`. Las pruebas la fijan en memoria. Hace falta una
-> migración idempotente (`if (!Schema::hasColumn(...))`) para que el esquema de migraciones
-> coincida con producción.
+> existe, y `$user->is_superadmin` es `null`. ✅ **Resuelto el 2026-12-10** (KAN-129):
+> migración idempotente `2026_12_11_000001` y cast `boolean` en `User`.
 
 `config/api_keys.php` toma `operator_tenant_id` de `API_KEYS_OPERATOR_TENANT_ID`, **por
 defecto `1`**. En producción esa variable no está definida y **el tenant 1 no existe** (los
@@ -3200,7 +3199,7 @@ Lo encontró la investigación del § 146. La columna no tiene índice único ni
 
 **Recomendación.** Contar en producción los duplicados
 (`GROUP BY LOWER(email_tenant) HAVING COUNT(*) > 1`) y resolverlos con cada ISP. Después, crear un
-índice único sobre `LOWER(email_tenant)` con una migración y `migrate:both` antes de desplegar.
+índice único sobre `LOWER(email_tenant)` con una migración, que corre al desplegar.
 Mientras tanto, que el alta de clientes agregue un sufijo numérico al autogenerar
 (`juan.perez2@…`) en vez de repetir el usuario.
 
@@ -3444,6 +3443,26 @@ elegido, **un solo PR** que formatee todo el repositorio sin otros cambios (y su
 quitar `pint/core` de las exclusiones de Boost. Mientras no se decida: no formatear archivos
 enteros en un PR de trabajo.
 
+### 📋 P-159 · `main` no tiene reglas de protección
+
+Cada merge a `main` despliega y migra producción, y hoy nada impide un push directo o mergear con el
+CI en rojo. Es lo que el flujo `develop` quería resolver y no resolvió (bitácora § 158).
+
+**Recomendación.** No es código: se configura en **GitHub → Settings → Rules**. Exigir PR, los dos
+trabajos de `tests.yml` en verde y la **revisión del otro desarrollador** en los PR con migraciones o
+que cambien métricas. GitHub no distingue por sí solo esos PR: se puede pedir revisión siempre, o
+marcar `database/migrations/` y los servicios de métricas en un `CODEOWNERS`.
+
+### 📋 P-160 · Secretos en el historial público
+
+El repositorio es **público** y su historial conserva credenciales que ya se quitaron del árbol: las
+del `deploy.template.yaml` anterior (C-1) y un token de API que estuvo en `.claude/settings.json`
+(KAN-129). Borrarlas del árbol no las protege, y reescribir el historial tampoco: puede haber clones.
+
+**Recomendación.** Dar todo por filtrado y **rotarlo o revocarlo**
+([`RUNBOOK_ROTACION_SECRETOS.md`](RUNBOOK_ROTACION_SECRETOS.md)). Añadir un escáner (gitleaks) al CI
+y valorar si el repositorio tiene que ser público.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3643,6 +3662,8 @@ enteros en un PR de trabajo.
 | **P-157** | «Nuevo router» crea la facturación aunque el interruptor esté apagado | *Editar router* abre con «Facturar este router» encendido y sin días | 🟢 Baja | 📋 Pendiente · revisar quién lee `billing_router_id = NULL` y mandar `billing` solo si está encendido |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-158** | El código no sigue ningún formateador: Pint está en `require-dev` pero sin `pint.json` ni paso en el CI | Diffs de formato mezclados con cambios reales; la guía de Pint de Boost se tuvo que excluir | 🟢 Baja | 📋 Pendiente · decisión de equipo; si se adopta, un PR solo de formato + `pint --test` en CI |
+| **P-159** | `main` sin reglas de protección: admite push directo y merges con el CI en rojo | Un descuido despliega y migra producción | 🟡 Media | 📋 Pendiente · GitHub → Settings → Rules (no es código) |
+| **P-160** | Secretos en el historial de un repositorio público | Lo filtrado sigue sirviendo hasta que se revoque | 🔴 Alta | 📋 Pendiente · rotar y revocar; escáner en el CI |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |
@@ -3681,9 +3702,7 @@ php artisan billing:verify-cuts
 
 ### 3. Aplicar las migraciones nuevas
 
-```bash
-php artisan migrate:both
-```
+Las aplica el job `migrate` (*PRE_DEPLOY*) al desplegar `main`.
 
 Son cinco, en este orden:
 

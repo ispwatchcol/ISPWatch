@@ -36,8 +36,8 @@ La misma base de datos Supabase aloja **dos esquemas**:
 
 Desde local las migraciones se aplican **sólo en `ispwatch_dev`** (`php artisan migrate` con
 `DB_SCHEMA=ispwatch_dev`); `public` las recibe en el despliegue, con el job `migrate` de App
-Platform (`php artisan migrate --force`). `migrate:both` aplica en ambos esquemas y por eso no se
-usa desde local para una migración nueva (MANUAL_DESARROLLADOR § 5). PostGIS vive en `public`, lo que
+Platform (`php artisan migrate --force`). `migrate:both` aplica en ambos esquemas y por eso se
+niega a correr contra Supabase (MANUAL_DESARROLLADOR § 5). PostGIS vive en `public`, lo que
 obliga a un *fallback* en el `search_path` para el esquema de desarrollo.
 
 **`DB_SCHEMA` no tiene valor por defecto** desde el 2026-09-21 (KAN-95 · P-39). Antes
@@ -485,7 +485,7 @@ Contiene **todos** los actores: clientes, técnicos, staff y administradores. El
 | `service_id` | bigint | | | **FK** → `service_plan.id` (SET NULL) |
 | `sectorial_id` | bigint | | | **FK** → `sectorial.id` (SET NULL) |
 | `status` | boolean | NN | `true` | Activo/inactivo |
-| `is_superadmin` | boolean | NN | `false` | Bandera de superadministrador |
+| `is_superadmin` | boolean | NN | `false` | Bandera de superadministrador de plataforma. Migración `2026_12_11_000001` (idempotente: producción ya la tenía). Fuera de `$fillable` |
 | `permissions` | json | | | Permisos individuales *(el sistema efectivo lee `role.permissions`)* |
 | `last_access` | timestamp | | | Último login |
 

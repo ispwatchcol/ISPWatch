@@ -196,16 +196,15 @@ Aplicación en **http://localhost:8000**.
 
 ## 🗄️ Migraciones
 
-> **Nunca uses `php artisan migrate` a secas contra Supabase.**
+> **Desde local se migra sólo `ispwatch_dev`.** Producción migra al desplegar `main`.
 
 La misma base de datos aloja dos esquemas: `ispwatch_dev` (desarrollo) y `public`
-(producción). El comando correcto los cubre ambos:
+(producción).
 
 ```bash
-php artisan migrate:both
-php artisan migrate:both --path=database/migrations/<archivo>.php
-php artisan migrate:both --seed     # el seed sólo corre en ispwatch_dev
-php artisan db:sync-dev             # copia public → ispwatch_dev
+php artisan config:show database.connections.pgsql.schema   # debe decir ispwatch_dev
+php artisan migrate                                          # sólo ispwatch_dev
+php artisan db:sync-dev                                      # copia public → ispwatch_dev
 ```
 
 ---
@@ -224,7 +223,7 @@ php artisan db:sync-dev             # copia public → ispwatch_dev
 | `billing:void-courtesy {period?}` | Anula facturas de planes de cortesía |
 | `billing:simulate` | Simulador del ciclo completo |
 | `traffic:collect` / `traffic:prune` | Historial de tráfico WAN |
-| `migrate:both` | Migraciones en ambos esquemas |
+| `migrate:both` | Migraciones en ambos esquemas. Se niega contra Supabase |
 | `permissions:sync [--dry-run]` | Añade a los roles los permisos que les falten (aditivo) |
 | `db:fix-sequences --all` | Repara secuencias de PostgreSQL |
 
@@ -386,7 +385,7 @@ Actualiza también la fecha de *Última actualización* en la cabecera del docum
 - **Nunca hagas push directo a `main`**: es producción y despliega automáticamente.
 - Trabaja en rama de feature y abre PR. Verifica el upstream con `git branch -vv`.
 - Ejecuta `php artisan test` antes de abrir el PR.
-- Usa `php artisan migrate:both` para cualquier cambio de esquema.
+- Un cambio de esquema se prueba con `php artisan migrate` en `ispwatch_dev`; producción migra al desplegar.
 
 ---
 

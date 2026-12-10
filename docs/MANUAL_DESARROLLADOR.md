@@ -293,13 +293,13 @@ php artisan billing:simulate                    # simulador del ciclo completo
 php artisan config:show database.connections.pgsql.schema   # debe decir ispwatch_dev
 php artisan migrate:status                                   # qué falta
 php artisan migrate                                          # sólo ispwatch_dev
-php artisan db:sync-dev --no-migrate                         # copia public → ispwatch_dev
+php artisan db:sync-dev                                      # copia public → ispwatch_dev
 ```
 
-`migrate:both` sigue existiendo, pero no es el camino para aplicar una migración nueva.
-**Ojo con `db:sync-dev`:** sin `--no-migrate` llama a `migrate:both --force` antes de copiar,
-así que aplicaría en `public` cualquier migración pendiente de tu rama (ver P-113 en
-`MEJORAS_RECOMENDADAS.md`). **Los seeders nunca corren sobre `public`**: crean filas de
+`migrate:both` **se niega** si el host es Supabase, aunque `DB_SCHEMA` diga `ispwatch_dev` (la
+salvaguarda de consola no lo detecta, porque el comando salta a `public` después de arrancar).
+`db:sync-dev` migra sólo `ispwatch_dev` antes de copiar; si esa migración falla, no borra nada.
+La escotilla sigue siendo `ISPWATCH_ALLOW_PRODUCTION_DB=true`. **Los seeders nunca corren sobre `public`**: crean filas de
 demostración que contaminarían producción.
 
 ### Escribir migraciones
@@ -617,8 +617,8 @@ decirle al cajero "está suspendido" y luego no reconectar (o al revés).
 
 | Comando | Descripción |
 |---|---|
-| `migrate:both [--fresh] [--seed] [--path=] [--force]` | Migraciones en ambos esquemas. **No lo uses desde local** para aplicar una migración nueva: `public` migra en el despliegue (§ 5) |
-| `db:sync-dev` | Copia `public` → `ispwatch_dev` |
+| `migrate:both [--fresh] [--seed] [--path=] [--force]` | Migraciones en ambos esquemas. **Se niega contra Supabase**: `public` migra en el despliegue (§ 5) |
+| `db:sync-dev [--no-migrate] [--tables=] [--yes]` | Migra `ispwatch_dev` y copia en él los datos de `public` |
 | `db:fix-sequences [--table=] [--all]` | Repara secuencias |
 | `inventory:duplicate-identifiers [--tenant=]` | Lista seriales y MAC repetidos dentro de un tenant **ignorando mayúsculas**. **No escribe nada**; sale con código 1 si encuentra algo. Correrlo ANTES de la migración `2026_09_21_000001`, que aborta mientras queden duplicados (KAN-100) |
 | `documents:migrate-to-s3 [--dry-run]` | Migra documentos locales a S3 |
@@ -1084,8 +1084,18 @@ Como la reconexión corre dentro de la petición del pago, un router lento produ
 
 ### Git
 
-- **Nunca hagas push directo a `main`**: `main` es producción y despliega automáticamente.
-- Trabaja en rama de feature y abre PR.
+- **Una tarea = una rama desde `main` = un PR contra `main`.** No hay rama `develop`: se probó en
+  octubre y noviembre de 2026 y no se adoptó (bitácora § 158).
+- **Nunca hagas push directo a `main`**: es producción. Cada push despliega y aplica las
+  migraciones (job `migrate`, *PRE_DEPLOY*).
+
+  ```bash
+  git fetch origin
+  git switch --no-track -c feat/kan-123-lo-que-sea origin/main
+  # … commits …
+  git push -u origin HEAD && gh pr create --base main
+  ```
+
 - Antes de hacer push, comprueba el upstream:
 
   ```bash

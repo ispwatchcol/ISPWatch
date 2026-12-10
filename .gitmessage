@@ -14,7 +14,7 @@
 #
 #     KAN-123 #comment desplegado en produccion, verificado con /health
 #     KAN-123 #in-progress
-#     KAN-123 #time 2h #comment migracion aplicada con migrate:both
+#     KAN-123 #time 2h #comment migracion aplicada en el despliegue
 #
 # TRAMPA IMPORTANTE: git BORRA toda línea que EMPIECE por '#'.
 #
