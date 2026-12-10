@@ -1725,6 +1725,39 @@ con `artisan tinker`); que Editar Cliente lo abre igual; que el modal «Cargar a
 ofrece PILOTO-AAA; y que Editar Router ya no dice «WispHub» y redacta bien el ciclo sin días.
 Capturas en `storage/app/e2e/radius-alta-cliente/`.
 
+**Recorrido de navegador de las pantallas de router (§ 154).** `tests/Browser/router-script-y-pantallas.mjs`
+usa el simulador de la API de RouterOS de `reconexion-acotada.mjs`, que esta vez contesta
+`/ppp/active/print` con la sesión L2TP de un router (`e2eTunel01` en `172.16.<tenant>.248`). El SSH
+apunta a un puerto cerrado para que falle en el acto. Siembra con `router-script-y-pantallas.seed.php`
+(un router sin script, uno con script y los catálogos de versión y corte). Comprueba que *Nuevo
+router* sale por secciones y que crear lleva a la ficha con «no se le ha generado el script».
+Comprueba que *Generar script* muestra los pasos con la red del túnel en *Available From* y deja
+`ispwatch` en el formulario, y que el router con script abre **conectado** con su IP, en tema
+oscuro y claro. Por último, comprueba que un comentario a medio escribir sobrevive a *Comprobar
+conexión* y se guarda. `FASE=antes` solo toma capturas, para comparar contra la pantalla
+anterior. Capturas en `storage/app/e2e/router-script-y-pantallas/`.
+
+**Pantallas de router.** *Nuevo router* (`RouterAdd.vue`) y *Editar router* (`RouterEdit.vue`)
+comparten piezas en `resources/js/components/routers/`:
+- `RouterSection`: tarjeta con título, explicación y una ranura `actions`;
+- `RouterSwitch`: interruptor accesible, en línea o como tarjeta;
+- `RouterControlFields`: tipo de corte, método de control (excluyente, con
+  `setRouterControlMode` de `utils/routerControlMode.js`) y opciones adicionales; escribe sobre
+  `form` como `BillingPanel` sobre `billing`;
+- `RouterTunnelPanel`: solo en Editar. Recibe `vpn_configured`, comprueba el túnel al montar y
+  emite `connected` / `generated`.
+
+La página **no recarga el formulario** cuando el servidor cambia algo por su cuenta: la IP del
+túnel con *verify-vpn*, o el usuario `ispwatch` al generar el script. Lo adopta con
+`adoptServerValue()`, que solo pisa el campo si el operador no lo tocó y actualiza la foto con
+la que se calcula «Tienes cambios sin guardar». Recargar entero, como antes, borraba lo escrito.
+
+**El script del túnel** se arma en `VpnService`. El bloque de servicios (`managementServicesBlock`)
+es un *nowdoc* con marcadores (`__MGMT_NET__`, `__SSH_PORT__`) y `strtr`: el código RouterOS va
+tal cual, sin escapar cada `$`. Para escribir una propiedad que cambió de nombre entre versiones
+(`address` en v6, `available-from` en v7 recientes) se usa `[[:parse "…"]]`: un parámetro
+desconocido en un `set` literal es error de sintaxis y no corre **nada** del script.
+
 > **Compila desde Bash, no desde PowerShell.** En PowerShell 5.1 `$env:ASSET_URL=''` **borra**
 > la variable: Vite toma entonces las URL de producción del `.env` y el recorrido ve una página en
 > blanco. Usa `ASSET_URL= VITE_API_URL= node node_modules/vite/bin/vite.js build` en Bash y

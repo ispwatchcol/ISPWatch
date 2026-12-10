@@ -575,7 +575,7 @@ Contiene **todos** los actores: clientes, técnicos, staff y administradores. El
 | `ipv6` | varchar(255) | | | |
 | `puerto_api` | integer | NN | `8728` | Puerto API |
 | `puerto_www` | integer | NN | `80` | Puerto web |
-| `puerto_ssh` | integer | | | Puerto SSH (`NULL` ⇒ 22). ⚠️ El script de provisión ejecuta `/ip service set ssh port=22`, así que pisa cualquier otro valor |
+| `puerto_ssh` | integer | | | Puerto SSH (`NULL` ⇒ 22). Desde 1.10.0 el script del túnel deja el router en este puerto (antes lo devolvía a 22) |
 | `vpn_transport` | varchar(16) | NN | `'l2tp'` | Transporte del túnel: `wireguard` (RouterOS ≥ 7.1) o `l2tp`. ⚠️ Desde el 2026-12-07 se **ignora** mientras `MIKROTIK_WIREGUARD_TRANSPORT` esté apagado (por defecto): todo router se gestiona por L2TP. El transporte efectivo lo da `Router::vpnTransport()`, nunca la columna (ver bitácora § 150) |
 | `wg_private_key` | text | | | Clave privada X25519 del router, **cifrada** por cast |
 | `wg_public_key` | varchar(64) | | | Clave pública X25519. **Sin cifrar** a propósito: se compara contra los peers del CORE |

@@ -1117,6 +1117,19 @@ de verdad. Pueden diferir: con `MIKROTIK_WIREGUARD_TRANSPORT` apagado (por defec
 
 En WireGuard la respuesta **no** modifica `router.ip`: la dirección del overlay es fija.
 
+### `vpn_configured` en `GET /api/routers/{router}` (desde 1.10.0)
+
+Booleano: **¿se generó alguna vez el script del túnel para este router?** Es `true` cuando
+el router tiene la credencial que deja generar el script del transporte efectivo
+(`vpn_username` en L2TP, `wg_public_key` en WireGuard). No dice si el túnel está arriba: eso
+lo responde `POST …/verify-vpn`. *Editar router* lo usa para abrir la tarjeta *Conexión con
+el central* como configurada y comprobar el túnel al cargar. El listado `GET /api/routers` no
+lo incluye.
+
+`GET /api/routers/{router}/vpn-script` no cambia de forma; el `script` que devuelve, sí
+(§ 154): deja SSH y API en `puerto_ssh` / `puerto_api` y suma la red del túnel a *Available
+From* de los dos servicios cuando estaba restringida.
+
 ### `POST`/`PUT /api/routers` — datos del equipo según el método de control
 
 `ip`, `user_rb`, `password_rb` y `firmware_version` dependen del método en que **queda** el

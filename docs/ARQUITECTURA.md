@@ -1183,6 +1183,15 @@ router en dos saltos.
 > avisa cuando no coinciden. `vpn:wireguard-residue` retira del CORE lo que ISPWatch dejó y
 > ya no usa. La lectura de duraciones de RouterOS vive en `App\Support\RouterOsDuration`,
 > compartida por la verificación y `vpn:verify-tunnels`.
+>
+> **Desde el § 154 (1.10.0) la ficha también dice si el script se generó** (`vpn_configured`:
+> `vpn_username` en L2TP, `wg_public_key` en WireGuard), y *Editar router* comprueba el túnel al
+> abrir en vez de esperar un interruptor. Los dos scripts comparten
+> `VpnService::managementServicesBlock()`: SSH y API encendidos **en los puertos de la ficha**
+> (`puerto_ssh` / `puerto_api`, antes fijos a 22 y 8728) y la red del túnel sumada a
+> *Available From* de los dos servicios cuando el ISP la tenía restringida. El firewall
+> (`ISPWatch-CORE-MGMT`) y *Available From* son dos puertas distintas: el script ya abría la
+> primera y desde aquí abre las dos.
 
 La columna `router.vpn_transport` decide el transporte de cada equipo **cuando el
 interruptor está encendido**. **No es una migración en curso, es un estado
@@ -1295,10 +1304,9 @@ sequenceDiagram
 1. **Puerto SSH del cliente.** RouterOS asume 22; despliegues reales lo mueven.
    Sin `port=` el operador veía `<connection failed> <ip>:22` y creía que el
    cliente bloqueaba. → columna `router.puerto_ssh`.
-   ⚠️ Ojo al llenarla a mano: el script de provisión ejecuta
-   `/ip service set ssh port=22` en el cliente, así que **pisa** cualquier otro
-   valor en el siguiente push. Si un equipo debe servir SSH fuera del 22 hay que
-   cambiar también el script, no solo la columna.
+   Desde 1.10.0 (§ 154) el script del túnel deja el SSH del router en ese mismo
+   puerto (`Router::sshPort()`); hasta entonces lo devolvía a 22 y pisaba la
+   columna al volver a pegarlo.
 2. **Deriva de IP en el overlay.** El secret PPP no tiene `remote-address` fijo, así que
    el CORE reasigna del pool `pool-vpn-<tenant>` en cada reconexión y `router.ip`
    queda obsoleto. → `RouterEndpointResolver` lee `/ppp active` del CORE, empareja por

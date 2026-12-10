@@ -1,652 +1,269 @@
 <template>
-  <div class="flex min-h-screen bg-gray-50 dark:bg-gray-900">
-    <!-- Notification Toast -->
+  <div class="min-h-screen bg-gray-50 dark:bg-gray-900">
     <NotificationToast ref="toast" />
-    
-    <main class="flex-1 p-8">
 
-      <!-- Header -->
-      <div class="flex items-center justify-between mb-10">
-        <h1 class="text-3xl font-semibold text-gray-800 dark:text-gray-100 flex items-center gap-2">
-          <v-icon name="bi-hdd-rack" class="text-blue-600 w-7 h-7" />
-          Agregar Router
-        </h1>
-        
+    <main class="mx-auto w-full max-w-4xl px-4 pt-6 sm:px-6 lg:px-8">
+      <!-- Encabezado -->
+      <header>
         <button
+          type="button"
+          class="inline-flex items-center gap-1.5 rounded text-sm text-gray-500 hover:text-gray-800
+                 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-400 dark:hover:text-gray-200"
           @click="goBack"
-          class="bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 
-                 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-300 
-                 dark:hover:bg-gray-600 transition-all"
         >
-          <icon-lucide-arrow-left class="w-4 h-4" />
-          Volver
+          <icon-lucide-arrow-left class="h-4 w-4" />
+          Routers
         </button>
+        <h1 class="mt-2 text-2xl font-semibold text-gray-900 dark:text-gray-100">Nuevo router</h1>
+      </header>
+
+      <!-- Lo que viene después de guardar: el script del central -->
+      <div class="mt-5 flex items-start gap-3 rounded-xl border border-blue-200 bg-blue-50/70 px-4 py-3 text-sm text-blue-900
+                  dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
+        <icon-lucide-cable class="mt-0.5 h-4 w-4 shrink-0" />
+        <p>
+          Al crear el router te llevamos a su ficha para generar el <strong>script del central</strong>:
+          lo copias, lo pegas en la terminal del router y ISPWatch queda conectado.
+        </p>
       </div>
 
-      <!-- Form Card -->
-      <div class="bg-white dark:bg-gray-800 shadow rounded-2xl p-8 w-full max-w-5xl mx-auto">
-
-        <form @submit.prevent="saveRouter" class="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-            <!-- NOMBRE -->
-            <div class="col-span-2">
-                <label class="label">Nombre</label>
-                <input v-model="form.nombre" type="text" placeholder="Ej: RB 2011" class="input"/>
+      <form id="router-form" class="mt-6 space-y-6" @submit.prevent="saveRouter">
+        <RouterSection id="datos" title="Datos del equipo" description="Cómo se llama, qué RouterOS corre y dónde está.">
+          <template #icon><icon-lucide-router class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div class="sm:col-span-2">
+              <label for="r-name" class="field-label">Nombre</label>
+              <input id="r-name" v-model="form.nombre" type="text" placeholder="Ej: RB 2011" class="field-input" />
             </div>
-
-            <!-- IPv4 / IPv6 -->
-            <div class="col-span-2">
-                <label class="label">IPv4 / IPv6</label>
-                <input v-model="form.ip" type="text" placeholder="Ej: IP Pública..." class="input"/>
-            </div>
-
-            <!-- IPv6 -->
-            <div class="col-span-2">
-                <label class="label">IPv6</label>
-                <input v-model="form.ipv6" type="text" placeholder="Ej: 2800:abcd::1" class="input"/>
-            </div>
-
-            <!-- FAILOVER -->
-            <div class="col-span-2">
-              <label class="label flex items-center justify-between">
-                <span class="flex items-center gap-2">
-                  Failover
-                  <icon-lucide-help-circle class="w-4 h-4 text-gray-500" />
-                  <icon-lucide-refresh-cw class="w-4 h-4 text-blue-600 cursor-pointer" />
-                </span>
-              </label>
-
-              <input v-model="form.failover" type="text"
-                placeholder="Ej: IP Mikrotik Cloud"
-                class="input" />
-
-              <p class="hint">Para usar esta función debes agregar las IP de tus servidores.</p>
-            </div>
-
-            <!-- COORDENADAS -->
-            <div class="col-span-2">
-                <label class="label">Coordenadas</label>
-                <input v-model="form.coordenadas" type="text" placeholder="Ej: 21.150168,-86.875023" class="input"/>
-            </div>
-            <!-- VERSION -->
             <div>
-            <label class="label text-gray-700 dark:text-gray-200">
-              Versión del firmware
-            </label>
-
-            <div class="relative">
-              <select v-model="form.version" 
-                class="input appearance-none bg-white dark:bg-gray-800 cursor-pointer pr-10"
-                style="color-scheme: light dark;">
-                <option :value="null" disabled class="bg-white dark:bg-gray-800 text-gray-400 dark:text-gray-500">
-                  Seleccione una versión…
-                </option>
-
-                <option
-                  v-for="v in scriptVersions"
-                  :key="v.id"
-                  :value="v.version"
-                  class="bg-white dark:bg-gray-800 text-gray-900 dark:text-gray-100 py-2"
-                >
-                  {{ v.version }}
-                </option>
+              <label for="r-version" class="field-label">Versión de RouterOS</label>
+              <select id="r-version" v-model="form.version" class="field-input">
+                <option :value="null" disabled>Selecciona una versión</option>
+                <option v-for="v in scriptVersions" :key="v.id" :value="v.version">{{ v.version }}</option>
               </select>
-              <div class="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none">
-                <icon-lucide-chevron-down class="w-5 h-5 text-gray-400 dark:text-gray-500" />
+            </div>
+            <div>
+              <label for="r-external" class="field-label">External ID <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-external" v-model="form.external_id" class="field-input" placeholder="Ej: 000123" />
+            </div>
+            <div>
+              <label for="r-ip" class="field-label">IP de gestión</label>
+              <input id="r-ip" v-model="form.ip" type="text" placeholder="Ej: 190.14.255.110" class="field-input font-mono" />
+              <p class="field-hint">Por ahora la pública. Al conectar el router con el central se cambia sola por la del túnel.</p>
+            </div>
+            <div>
+              <label for="r-ipv6" class="field-label">IPv6 <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-ipv6" v-model="form.ipv6" type="text" placeholder="Ej: 2800:abcd::1" class="field-input font-mono" />
+            </div>
+            <div>
+              <label for="r-failover" class="field-label">Failover <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-failover" v-model="form.failover" type="text" placeholder="Ej: IP Mikrotik Cloud" class="field-input" />
+              <p class="field-hint">Solo de referencia: ISPWatch todavía no lo usa.</p>
+            </div>
+            <div>
+              <label for="r-coords" class="field-label">Coordenadas <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-coords" v-model="form.coordenadas" type="text" placeholder="Ej: 4.296540, -74.808460" class="field-input font-mono" />
+            </div>
+          </div>
+        </RouterSection>
+
+        <RouterSection
+          id="acceso"
+          title="Acceso al equipo"
+          description="El usuario y los puertos con los que ISPWatch entra al router."
+        >
+          <template #icon><icon-lucide-key-round class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label for="r-user" class="field-label">Usuario del router</label>
+              <input id="r-user" v-model="form.usuario" type="text" placeholder="ispwatch" autocomplete="off" class="field-input" />
+            </div>
+            <div>
+              <label for="r-pass" class="field-label">Contraseña del router</label>
+              <div class="relative">
+                <input
+                  id="r-pass"
+                  v-model="form.password"
+                  :type="showPassword ? 'text' : 'password'"
+                  placeholder="Una contraseña nueva"
+                  autocomplete="new-password"
+                  class="field-input pr-10"
+                />
+                <button
+                  type="button"
+                  class="absolute inset-y-0 right-0 flex items-center rounded-r-lg px-3 text-gray-400 hover:text-gray-600
+                         focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:text-gray-300"
+                  :aria-label="showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'"
+                  @click="showPassword = !showPassword"
+                >
+                  <icon-lucide-eye v-if="!showPassword" class="h-5 w-5" />
+                  <icon-lucide-eye-off v-else class="h-5 w-5" />
+                </button>
               </div>
+            </div>
+            <p class="field-hint sm:col-span-2 !mt-0">
+              El script del central crea en el router el usuario <code class="font-mono">ispwatch</code> con esta
+              contraseña. No hace falta crearlo a mano.
+            </p>
+            <div class="grid grid-cols-3 gap-3 sm:col-span-2">
+              <div>
+                <label for="r-ssh" class="field-label">Puerto SSH</label>
+                <input id="r-ssh" v-model="form.puerto_ssh" type="number" placeholder="22" class="field-input" />
+              </div>
+              <div>
+                <label for="r-api" class="field-label">Puerto API</label>
+                <input id="r-api" v-model="form.puerto_api" type="number" placeholder="8728" class="field-input" />
+              </div>
+              <div>
+                <label for="r-www" class="field-label">Puerto WWW</label>
+                <input id="r-www" v-model="form.puerto_www" type="number" placeholder="80" class="field-input" />
+              </div>
+              <p class="field-hint col-span-3 !mt-0">
+                Por SSH el central carga clientes, planes y cortes. Vacío = 22. El script deja el router en estos puertos.
+              </p>
+            </div>
+          </div>
+        </RouterSection>
+
+        <RouterSection id="red" title="Red de clientes" description="La interfaz por la que salen tus clientes y las redes de las que toman IP.">
+          <template #icon><icon-lucide-network class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label for="r-lan" class="field-label">Interfaz LAN</label>
+              <input id="r-lan" v-model="form.interfaz_lan" type="text" placeholder="Ej: ether2" class="field-input font-mono" />
+            </div>
+            <div class="sm:col-span-2">
+              <label for="r-ranges" class="field-label">Rangos IP</label>
+              <textarea id="r-ranges" v-model="form.rangos_ip" rows="3" placeholder="Una red por línea. Ej: 192.168.1.0/24" class="field-input font-mono" />
+              <p class="field-hint">Formato CIDR, de /20 a /30. Debajo verás qué IP están libres.</p>
             </div>
           </div>
 
-            <!-- EXTERNAL ID -->
-            <div>
-              <label class="label">External ID</label>
-              <input v-model="form.external_id" class="input" placeholder="Ej: 000123" />
-            </div>
-
-            <!-- USUARIO RB -->
-            <div>
-              <label class="label">Usuario del RB</label>
-              <input v-model="form.usuario" type="text" placeholder="Ej: admin" class="input" />
-            </div>
-
-            <!-- PASSWORD RB -->
-            <div>
-              <label class="label">Password del RB</label>
-              <div class="relative">
-                <input 
-                  v-model="form.password" 
-                  :type="showPassword ? 'text' : 'password'" 
-                  placeholder="Ej: 123456" 
-                  class="input pr-10" 
-                />
-                <button 
-                  type="button"
-                  @click="showPassword = !showPassword"
-                  class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors focus:outline-none"
-                  tabindex="-1"
-                >
-                  <icon-lucide-eye v-if="!showPassword" class="w-5 h-5" />
-                  <icon-lucide-eye-off v-else class="w-5 h-5" />
-                </button>
-              </div>
-            </div>
-
-            <!-- PUERTO API -->
-            <div>
-              <label class="label">Puerto API</label>
-              <input v-model="form.puerto_api" type="number" placeholder="8728" class="input" />
-            </div>
-
-            <!-- PUERTO WWW -->
-            <div>
-              <label class="label">Puerto WWW</label>
-              <input v-model="form.puerto_www" type="number" placeholder="80" class="input" />
-            </div>
-
-            <!-- PUERTO SSH -->
-            <div>
-              <label class="label">Puerto SSH</label>
-              <input v-model="form.puerto_ssh" type="number" placeholder="22" class="input" />
-              <p class="text-xs text-gray-400 mt-1">
-                Puerto donde el router escucha SSH (/ip service). El CORE lo usa para cargar
-                clientes, planes y cortes. Déjalo vacío si es el 22.
-              </p>
-            </div>
-
-            <!-- INTERFAZ LAN -->
-            <div class="col-span-2">
-                <label class="label">Interfaz LAN</label>
-                <input v-model="form.interfaz_lan" type="text" placeholder="Ej: ether2" class="input"/>
-            </div>
-
-            <!-- RANGOS IP -->
-            <div class="col-span-2">
-                <label class="label">Rangos IP</label>
-                <textarea v-model="form.rangos_ip" rows="3" placeholder="Ej. 192.168.1.0/24 uno por línea" class="textarea"></textarea>
-                <p class="hint">Ingresa subredes en formato CIDR (ej: 192.168.1.0/24). Soporta /20 a /30.</p>
-            </div>
-
-            <!-- IP RANGE ANALYZER -->
-            <div v-if="parsedRanges.length > 0" class="col-span-2">
-              <div class="border border-gray-200 dark:border-gray-700 rounded-xl overflow-hidden bg-white dark:bg-gray-800 shadow-sm">
-                
-                <!-- Header -->
-                <div class="bg-gradient-to-r from-blue-600 to-indigo-600 px-4 py-3 flex items-center justify-between">
-                  <div class="flex items-center gap-2 text-white">
-                    <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                      <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
-                    </svg>
-                    <span class="font-semibold text-sm">Analizador de IPs</span>
-                  </div>
-                  <div v-if="loadingIps" class="flex items-center gap-1.5 text-white/80 text-xs">
-                    <svg class="w-3.5 h-3.5 animate-spin" fill="none" viewBox="0 0 24 24">
-                      <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"/>
-                      <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z"/>
-                    </svg>
-                    Consultando...
-                  </div>
-                </div>
-
-                <!-- Stats -->
-                <div class="grid grid-cols-3 divide-x divide-gray-200 dark:divide-gray-700 border-b border-gray-200 dark:border-gray-700">
-                  <div class="px-4 py-3 text-center">
-                    <p class="text-xl font-bold text-gray-800 dark:text-white">{{ ipStats.total }}</p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">Total hosts</p>
-                  </div>
-                  <div class="px-4 py-3 text-center">
-                    <p class="text-xl font-bold text-green-600 dark:text-green-400">{{ ipStats.free }}</p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">Libres</p>
-                  </div>
-                  <div class="px-4 py-3 text-center">
-                    <p class="text-xl font-bold text-red-500 dark:text-red-400">{{ ipStats.used }}</p>
-                    <p class="text-xs text-gray-500 dark:text-gray-400">Ocupadas</p>
-                  </div>
-                </div>
-
-                <!-- Progress bar -->
-                <div class="px-4 py-2 bg-gray-50 dark:bg-gray-900/50">
-                  <div class="flex items-center gap-2">
-                    <div class="flex-1 h-2 bg-gray-200 dark:bg-gray-700 rounded-full overflow-hidden">
-                      <div 
-                        class="h-full rounded-full transition-all duration-500"
-                        :class="ipStats.usagePercent > 80 ? 'bg-red-500' : ipStats.usagePercent > 50 ? 'bg-amber-500' : 'bg-green-500'"
-                        :style="{ width: ipStats.usagePercent + '%' }"
-                      ></div>
-                    </div>
-                    <span class="text-xs font-medium text-gray-600 dark:text-gray-400 w-10 text-right">
-                      {{ ipStats.usagePercent }}%
-                    </span>
-                  </div>
-                </div>
-
-                <!-- IP Grid (per range) -->
-                <div v-for="(range, idx) in parsedRanges" :key="idx" class="border-t border-gray-200 dark:border-gray-700">
-                  <div class="px-4 py-2 bg-gray-50 dark:bg-gray-900/30 flex items-center justify-between">
-                    <span class="text-xs font-mono font-semibold text-gray-700 dark:text-gray-300">
-                      🌐 {{ range.cidr }}
-                    </span>
-                    <span class="text-xs text-gray-500">
-                      {{ range.hosts.length }} hosts · {{ range.freeHosts.length }} libres
-                    </span>
-                  </div>
-
-                  <div class="px-4 py-3 max-h-48 overflow-y-auto">
-                    <div class="grid grid-cols-4 sm:grid-cols-6 md:grid-cols-8 gap-1">
-                      <button
-                        v-for="ip in range.hosts"
-                        :key="ip"
-                        type="button"
-                        @click="copyIp(ip)"
-                        :class="[
-                          'px-1 py-1 text-[10px] font-mono rounded transition-all truncate',
-                          usedIpsSet.has(ip)
-                            ? 'bg-red-100 dark:bg-red-900/30 text-red-700 dark:text-red-400 cursor-not-allowed line-through'
-                            : 'bg-green-50 dark:bg-green-900/20 text-green-700 dark:text-green-400 hover:bg-green-200 dark:hover:bg-green-900/40 cursor-pointer'
-                        ]"
-                        :title="usedIpsSet.has(ip) ? 'IP en uso' : 'Click para copiar'"
-                        :disabled="usedIpsSet.has(ip)"
-                      >
-                        {{ ip.split('.').pop() }}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-
-                <!-- Legend -->
-                <div class="px-4 py-2 border-t border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 flex items-center gap-4">
-                  <div class="flex items-center gap-1.5">
-                    <div class="w-3 h-3 rounded bg-green-100 dark:bg-green-900/30 border border-green-300 dark:border-green-700"></div>
-                    <span class="text-[10px] text-gray-500 dark:text-gray-400">Libre (click = copiar)</span>
-                  </div>
-                  <div class="flex items-center gap-1.5">
-                    <div class="w-3 h-3 rounded bg-red-100 dark:bg-red-900/30 border border-red-300 dark:border-red-700"></div>
-                    <span class="text-[10px] text-gray-500 dark:text-gray-400">En uso</span>
-                  </div>
-                  <div v-if="copiedIp" class="ml-auto text-[10px] text-green-600 dark:text-green-400 font-medium animate-pulse">
-                    ✓ {{ copiedIp }} copiada
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- FACTURACIÓN -->
-            <div class="flex items-center mb-4">
-              <span class="font-medium text-gray-700 dark:text-gray-200">
-                Facturación del Router
+          <!-- Analizador: qué IP de los rangos ya usan otros clientes -->
+          <div v-if="parsedRanges.length > 0" class="mt-5 overflow-hidden rounded-xl border border-gray-200 dark:border-gray-700">
+            <div class="flex items-center justify-between border-b border-gray-200 bg-gray-50 px-4 py-2.5 dark:border-gray-700 dark:bg-gray-900/40">
+              <span class="text-sm font-medium text-gray-800 dark:text-gray-100">IP de los rangos</span>
+              <span v-if="loadingIps" class="inline-flex items-center gap-1.5 text-xs text-gray-500">
+                <icon-lucide-loader-2 class="h-3.5 w-3.5 animate-spin" /> Consultando…
               </span>
+            </div>
 
-              <label class="relative inline-flex items-center cursor-pointer ml-4">
-                <input type="checkbox" v-model="form.facturacion_activa" class="sr-only peer" />
-                <div class="w-11 h-6 bg-gray-300 dark:bg-gray-700 rounded-full peer-checked:bg-blue-600 transition">
-                  <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
+            <div class="grid grid-cols-3 divide-x divide-gray-200 border-b border-gray-200 dark:divide-gray-700 dark:border-gray-700">
+              <div class="px-4 py-3 text-center">
+                <p class="text-lg font-semibold text-gray-800 dark:text-white">{{ ipStats.total }}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">En total</p>
+              </div>
+              <div class="px-4 py-3 text-center">
+                <p class="text-lg font-semibold text-emerald-600 dark:text-emerald-400">{{ ipStats.free }}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Libres</p>
+              </div>
+              <div class="px-4 py-3 text-center">
+                <p class="text-lg font-semibold text-red-500 dark:text-red-400">{{ ipStats.used }}</p>
+                <p class="text-xs text-gray-500 dark:text-gray-400">Ocupadas</p>
+              </div>
+            </div>
+
+            <div class="px-4 py-2">
+              <div class="flex items-center gap-2">
+                <div class="h-1.5 flex-1 overflow-hidden rounded-full bg-gray-200 dark:bg-gray-700">
+                  <div
+                    class="h-full rounded-full transition-all duration-500 motion-reduce:transition-none"
+                    :class="ipStats.usagePercent > 80 ? 'bg-red-500' : ipStats.usagePercent > 50 ? 'bg-amber-500' : 'bg-emerald-500'"
+                    :style="{ width: ipStats.usagePercent + '%' }"
+                  />
                 </div>
-              </label>
+                <span class="w-10 text-right text-xs font-medium text-gray-600 dark:text-gray-400">{{ ipStats.usagePercent }}%</span>
+              </div>
             </div>
 
-            <!-- GRID PRINCIPAL -->
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-              <!-- Aquí tus otros campos -->
+            <div v-for="(range, idx) in parsedRanges" :key="idx" class="border-t border-gray-200 dark:border-gray-700">
+              <div class="flex items-center justify-between bg-gray-50 px-4 py-2 dark:bg-gray-900/30">
+                <span class="font-mono text-xs font-semibold text-gray-700 dark:text-gray-300">{{ range.cidr }}</span>
+                <span class="text-xs text-gray-500">{{ range.hosts.length }} IP · {{ range.freeHosts.length }} libres</span>
+              </div>
+              <div class="max-h-48 overflow-y-auto px-4 py-3">
+                <div class="grid grid-cols-6 gap-1 sm:grid-cols-8 md:grid-cols-12">
+                  <button
+                    v-for="ip in range.hosts"
+                    :key="ip"
+                    type="button"
+                    :class="[
+                      'truncate rounded px-1 py-1 font-mono text-[10px] transition-colors',
+                      usedIpsSet.has(ip)
+                        ? 'cursor-not-allowed bg-red-100 text-red-700 line-through dark:bg-red-900/30 dark:text-red-400'
+                        : 'cursor-pointer bg-emerald-50 text-emerald-700 hover:bg-emerald-200 dark:bg-emerald-900/20 dark:text-emerald-400 dark:hover:bg-emerald-900/40'
+                    ]"
+                    :title="usedIpsSet.has(ip) ? `${ip} en uso` : `Copiar ${ip}`"
+                    :disabled="usedIpsSet.has(ip)"
+                    @click="copyIp(ip)"
+                  >
+                    {{ ip.split('.').pop() }}
+                  </button>
+                </div>
+              </div>
             </div>
 
-            <!-- PANEL DE FACTURACIÓN MODULARIZADO -->
-            <BillingPanel
-              :active="form.facturacion_activa"
-              :billing="form.billing"
-              :types="types"
+            <div class="flex items-center gap-4 border-t border-gray-200 bg-gray-50 px-4 py-2 dark:border-gray-700 dark:bg-gray-900/40">
+              <span class="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+                <span class="h-3 w-3 rounded border border-emerald-300 bg-emerald-100 dark:border-emerald-700 dark:bg-emerald-900/30" />
+                Libre (pulsa para copiar)
+              </span>
+              <span class="flex items-center gap-1.5 text-[11px] text-gray-500 dark:text-gray-400">
+                <span class="h-3 w-3 rounded border border-red-300 bg-red-100 dark:border-red-700 dark:bg-red-900/30" />
+                En uso
+              </span>
+              <span v-if="copiedIp" class="ml-auto text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+                {{ copiedIp }} copiada
+              </span>
+            </div>
+          </div>
+        </RouterSection>
+
+        <RouterSection id="control" title="Control de clientes" description="Cómo corta, identifica y limita el router a cada cliente.">
+          <template #icon><icon-lucide-sliders-horizontal class="h-5 w-5" /></template>
+          <RouterControlFields :form="form" :cut-types="tiposCorte" />
+        </RouterSection>
+
+        <RouterSection id="facturacion" title="Facturación" description="Cuándo se emiten las facturas, se recuerda el pago y se corta a los clientes de este router.">
+          <template #icon><icon-lucide-receipt class="h-5 w-5" /></template>
+          <template #actions>
+            <RouterSwitch v-model="form.facturacion_activa" title="Facturar este router" />
+          </template>
+          <template v-if="form.facturacion_activa" #default>
+            <BillingPanel :active="form.facturacion_activa" :billing="form.billing" :types="types" />
+          </template>
+        </RouterSection>
+
+        <RouterSection id="notas" title="Notas y estado">
+          <template #icon><icon-lucide-sticky-note class="h-5 w-5" /></template>
+          <div class="space-y-4">
+            <div>
+              <label for="r-comments" class="field-label">Comentarios</label>
+              <textarea id="r-comments" v-model="form.comentarios_router" rows="3" class="field-input" />
+            </div>
+            <RouterSwitch
+              v-model="form.activo"
+              card
+              title="Router activo"
+              description="Si lo desactivas, ISPWatch no lo gestiona."
             />
+          </div>
+        </RouterSection>
 
-            <!-- SELECT: TIPO DE CORTE -->
-            <div class="col-span-2 mb-2">
-              <label class="label text-gray-700 dark:text-gray-200">
-                Tipo de corte de servicio
-              </label>
-
-              <select v-model="form.tipo_corte" class="input">
-                <!-- placeholder visible en light/dark; value null para que Vue lo seleccione si modelo es null -->
-                <option :value="null" disabled class="text-gray-400 dark:text-gray-300">
-                  Seleccione una opción
-                </option>
-
-                <!-- usamos :value="t.id" (número) — form.tipo_corte debe ser null o número -->
-                <option
-                  v-for="t in tiposCorte"
-                  :key="t.id"
-                  :value="t.id"
-                >
-                  {{ t.name }}
-                </option>
-              </select>
-            </div>
-
-            <!-- ============ MÉTODO DE CONTROL (uno solo) ============ -->
-            <div class="col-span-2">
-              <div class="mb-3">
-                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Método de control en Mikrotik</h3>
-                <p class="hint">Selecciona solo uno. Define cómo se gestiona y limita a cada cliente en el RB.</p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-                <!-- Simple Queue -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.simple_queue ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control Simple Queue</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Habilitar control por queues</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.simple_queue" @change="setControlMode('simple_queue')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.simple_queue ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.simple_queue ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Control PCQ -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.control_pcq ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control PCQ + Address-list</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">PCQ y listas de direcciones</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.control_pcq" @change="setControlMode('control_pcq')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.control_pcq ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.control_pcq ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- HotSpot -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.hotspot ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control HotSpot</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Gestionar usuarios HotSpot</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.hotspot" @change="setControlMode('hotspot')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.hotspot ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.hotspot ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- PPPOE -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.pppoe ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control PPPOE</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Gestión de PPPOE</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.pppoe" @change="setControlMode('pppoe')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.pppoe ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.pppoe ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- DHCP Leases — oculto del UI hasta documentar su uso (la carga DHCP existe en backend; quitar v-if para reactivar) -->
-                <label
-                  v-if="false"
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.dhcp_leases ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">DHCP Leases</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Control de leases DHCP</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.dhcp_leases" @change="setControlMode('dhcp_leases')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.dhcp_leases ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.dhcp_leases ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- RADIUS -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.radius ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">RADIUS (AAA)</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">El router consulta al servidor RADIUS en cada conexión</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.radius" @change="setControlMode('radius')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.radius ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.radius ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-              </div>
-
-              <!-- Sub-opción: Tipo de limitación PPPoE -->
-              <div v-if="form.pppoe" class="mt-4 p-4 rounded-xl border border-blue-200 dark:border-blue-900/40 bg-blue-50/50 dark:bg-blue-900/10">
-                <div class="text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">Tipo de limitación PPPoE</div>
-                <p class="hint mb-3">El secret PPPoE (usuario/contraseña) siempre se crea. Elige cómo se aplica el límite de velocidad.</p>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label
-                    class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors bg-white dark:bg-gray-800"
-                    :class="form.pppoe_limit_mode === 'dynamic' ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                  >
-                    <input type="radio" value="dynamic" v-model="form.pppoe_limit_mode" class="mt-1 accent-blue-600" />
-                    <div class="text-sm">
-                      <div class="font-medium text-gray-700 dark:text-gray-200">Dinámica</div>
-                      <div class="text-xs text-gray-500 dark:text-gray-400">Mikrotik limita con el rate-limit del perfil/plan. No crea Simple Queue.</div>
-                    </div>
-                  </label>
-
-                  <label
-                    class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors bg-white dark:bg-gray-800"
-                    :class="form.pppoe_limit_mode === 'queue' ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                  >
-                    <input type="radio" value="queue" v-model="form.pppoe_limit_mode" class="mt-1 accent-blue-600" />
-                    <div class="text-sm">
-                      <div class="font-medium text-gray-700 dark:text-gray-200">Por Simple Queue</div>
-                      <div class="text-xs text-gray-500 dark:text-gray-400">Además del secret, crea una regla Simple Queue con el límite del plan.</div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <!-- ============ OPCIONES ADICIONALES ============ -->
-            <div class="col-span-2">
-              <div class="mb-3">
-                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Opciones adicionales</h3>
-                <p class="hint">Se pueden combinar con el método de control.</p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-                <!-- Agregar Cliente en Mikrotik -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Agregar Cliente en Mikrotik</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Añadir clientes automáticamente al RB</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.agregar_cliente_mkt" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.agregar_cliente_mkt ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.agregar_cliente_mkt ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Historial de Tráfico -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Historial de Tráfico</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Guardar métricas de tráfico</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.historial_trafico" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.historial_trafico ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.historial_trafico ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- IP Bindings -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">IP Bindings</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Forzar IP a MAC</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.ip_bindings" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.ip_bindings ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.ip_bindings ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Amarre -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Amarre IP/MAC</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Bloqueo por pares IP-MAC</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.amarre" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.amarre ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.amarre ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Falla General -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Falla General</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Activar estado de falla</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.falla_general" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.falla_general ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.falla_general ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-              </div>
-            </div>
-
-
-            <!-- COMENTARIOS -->
-            <div class="col-span-2">
-                <label class="label">Comentarios</label>
-                <textarea v-model="form.comentarios_router" rows="3" class="textarea"></textarea>
-            </div>
-
-              <!-- ACTIVO -->
-              <div class="col-span-2 flex items-center gap-3">
-                <span class="label">Activo</span>
-
-                <label class="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" v-model="form.activo" class="sr-only peer" />
-                  <div
-                    class="w-11 h-6 bg-gray-300 peer dark:bg-gray-700 peer-checked:bg-blue-600 rounded-full transition"
-                  ></div>
-                  <div
-                    class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full
-                          peer-checked:translate-x-5 transition"
-                  ></div>
-                </label>
-              </div>
-
-            <!-- BOTÓN -->
-            <div class="col-span-2 mt-4">
-                <button type="submit" class="btn-primary w-full">
-                Guardar Router
-                </button>
-            </div>
-
-        </form>
-      </div>
+        <!-- Barra de guardado: queda a la vista mientras se recorre el formulario -->
+        <div
+          class="sticky bottom-0 z-20 -mx-4 border-t border-gray-200 bg-gray-50/90 px-4 py-3 backdrop-blur
+                 dark:border-gray-700 dark:bg-gray-900/90 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+        >
+          <div class="flex items-center justify-end gap-3">
+            <button type="button" class="btn-secondary" @click="goBack">Cancelar</button>
+            <button type="submit" class="btn-primary" :disabled="saving" data-testid="router-create">
+              <icon-lucide-loader-2 v-if="saving" class="h-4 w-4 animate-spin" />
+              {{ saving ? 'Creando…' : 'Crear router' }}
+            </button>
+          </div>
+        </div>
+      </form>
     </main>
   </div>
 </template>
@@ -657,30 +274,16 @@ import { useRouter } from "vue-router"
 import catalogsApi from "@/services/api/catalogs"
 import routersApi from "@/services/api/routers"
 import customersApi from "@/services/api/customers"
-import DayPicker from "@/components/DayPicker.vue"
 import BillingPanel from "@/components/BillingPanel.vue"
 import NotificationToast from "@/components/NotificationToast.vue"
+import RouterSection from "@/components/routers/RouterSection.vue"
+import RouterSwitch from "@/components/routers/RouterSwitch.vue"
+import RouterControlFields from "@/components/routers/RouterControlFields.vue"
 
 const router = useRouter()
 const toast = ref(null)
 const showPassword = ref(false)
-
-/* ============================
-   FUNCIONES DE LIMPIEZA
-============================ */
-const convertDay = (v) => {
-  if (!v) return null
-  const num = Number(v)
-  if (isNaN(num)) return null
-  if (num < 1 || num > 31) return null
-  return num
-}
-
-const toNumberOrNull = (v) => {
-  if (v === "" || v === null || v === undefined) return null
-  const n = Number(v)
-  return isNaN(n) ? null : n
-}
+const saving = ref(false)
 
 /* ============================
    DATOS DESDE DB
@@ -706,9 +309,12 @@ onMounted(async () => {
 const form = reactive({
   nombre: "",
   ip: "",
+  ipv6: "",
+  failover: "",
   coordenadas: "",
   version: null,
-  usuario: "",
+  external_id: "",
+  usuario: "ispwatch",
   password: "",
   puerto_api: 8728,
   puerto_www: 80,
@@ -757,25 +363,6 @@ const form = reactive({
 })
 
 /* ============================
-   MÉTODO DE CONTROL (exclusivo)
-   Solo uno de estos puede estar activo a la vez.
-============================ */
-// El orden espeja el de CustomerProvisioningService::resolveControlMode() y el
-// del trait NormalizesRouterControlMode del backend. Si cambia en un lado tiene
-// que cambiar en los tres.
-const CONTROL_MODES = ['radius', 'simple_queue', 'control_pcq', 'hotspot', 'pppoe', 'dhcp_leases']
-
-const setControlMode = (mode) => {
-  const enable = !form[mode]
-  CONTROL_MODES.forEach((m) => { form[m] = false })
-  form[mode] = enable
-  // Al activar PPPoE, asegurar un valor de limitación por defecto.
-  if (mode === 'pppoe' && enable && !form.pppoe_limit_mode) {
-    form.pppoe_limit_mode = 'dynamic'
-  }
-}
-
-/* ============================
    IP RANGE ANALYZER
 ============================ */
 const usedIps = ref([])
@@ -787,19 +374,19 @@ const usedIpsSet = computed(() => new Set(usedIps.value))
 const parseCIDR = (cidr) => {
   const match = cidr.trim().match(/^(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})\/(\d{1,2})$/)
   if (!match) return null
-  
+
   const ip = match[1]
   const prefix = parseInt(match[2])
   if (prefix < 20 || prefix > 30) return null // only /20 to /30
-  
+
   const parts = ip.split('.').map(Number)
   if (parts.some(p => p < 0 || p > 255)) return null
-  
+
   const ipNum = ((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]) >>> 0
   const mask = (~((1 << (32 - prefix)) - 1)) >>> 0
   const network = (ipNum & mask) >>> 0
   const broadcast = (network | (~mask >>> 0)) >>> 0
-  
+
   const hosts = []
   for (let i = network + 1; i < broadcast; i++) {
     hosts.push(
@@ -877,11 +464,6 @@ const cleanInt = (val) => {
   return isNaN(n) ? null : n
 }
 
-const cleanDay = (val) => {
-  if (!val || val === "false" || val === false) return null
-  return String(val).padStart(2, "0")
-}
-
 // Normaliza una hora del input <input type="time"> ("HH:MM") al formato TIME de
 // Postgres ("HH:MM:SS"). Un valor vacío cae a medianoche, que conserva el
 // comportamiento anterior (la factura/recordatorio/corte se dispara al primer
@@ -950,8 +532,8 @@ const saveRouter = async () => {
   const tenantId = userData?.tenant_id
   if (!tenantId) {
     toast.value?.error(
-      'Error de sesión',
-      'No se encontró información del tenant. Por favor, inicia sesión nuevamente.'
+      'Tu sesión no tiene empresa',
+      'Cierra sesión y vuelve a entrar.'
     )
     return
   }
@@ -999,71 +581,56 @@ const saveRouter = async () => {
     billing: buildBillingPayload(),
   }
 
+  saving.value = true
+  let created = null
   try {
-    await routersApi.create(payload)
+    const { data } = await routersApi.create(payload)
+    created = data?.router ?? null
   } catch (error) {
     console.error("❌ Error guardando router:", error)
     toast.value?.error(
-      'Error al guardar router',
-      error?.response?.data?.message || error?.message || 'Ocurrió un error inesperado. Intenta nuevamente.'
+      'No se creó el router',
+      error?.response?.data?.message || error?.message || 'Revisa los datos e inténtalo de nuevo.'
     )
+    saving.value = false
     return
   }
 
-  toast.value?.success(
-    'Router creado exitosamente',
-    'El router se ha guardado correctamente en la base de datos.'
-  )
-  
-  setTimeout(() => {
-    router.push("/routers")
-  }, 1500)
+  // Siguiente paso: el script del central, en la ficha del router. Un router
+  // RADIUS puede no tener un MikroTik detrás (KAN-102): ese vuelve a la lista.
+  if (created?.id && !form.radius) {
+    toast.value?.success('Router creado', 'Ahora genera el script y pégalo en el router.')
+    router.push(`/routers/${created.id}/edit`)
+    return
+  }
+
+  toast.value?.success('Router creado', `${form.nombre} ya está en la lista.`)
+  router.push("/routers")
 }
 
 const goBack = () => router.back()
 </script>
 
-
 <style scoped>
-/* ✅ Placeholders blancos en dark mode */
-.dark ::placeholder {
-  color: rgb(220 220 220 / 0.7) !important;
+.field-label {
+  @apply mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300;
 }
-
-/* ✅ Label */
-.label {
-  @apply block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1;
+.field-input {
+  @apply w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400
+         focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40
+         dark:border-gray-600 dark:bg-gray-900/40 dark:text-gray-100 dark:placeholder-gray-500;
 }
-
-/* ✅ Inputs */
-.input {
-  @apply w-full px-4 py-2.5 rounded-xl border 
-         border-gray-300 dark:border-gray-700
-         bg-white dark:bg-gray-800
-         text-gray-800 dark:text-gray-100
-         placeholder-gray-400 dark:placeholder-gray-300
-         focus:ring-2 focus:ring-blue-500 outline-none;
+.field-hint {
+  @apply mt-1.5 text-xs text-gray-500 dark:text-gray-400;
 }
-
-/* ✅ Textareas */
-.textarea {
-  @apply w-full px-4 py-2.5 rounded-xl border
-         border-gray-300 dark:border-gray-700
-         bg-white dark:bg-gray-800
-         text-gray-800 dark:text-gray-100
-         placeholder-gray-400 dark:placeholder-gray-300
-         focus:ring-2 focus:ring-blue-500 outline-none;
-}
-
-/* ✅ Tip */
-.hint {
-  @apply text-xs text-gray-500 dark:text-gray-400 mt-1;
-}
-
-/* ✅ Botón primario */
 .btn-primary {
-  @apply bg-blue-600 hover:bg-blue-700 text-white font-semibold py-3 rounded-xl shadow transition-all;
+  @apply inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm
+         transition-colors hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+         focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-gray-900;
+}
+.btn-secondary {
+  @apply inline-flex items-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700
+         transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+         dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
 }
 </style>
-
-

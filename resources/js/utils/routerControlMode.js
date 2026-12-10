@@ -34,3 +34,34 @@ export const planTypeForRouter = (router) => {
 
 /** ¿El cliente de este router necesita usuario y contraseña PPPoE? */
 export const routerNeedsPppoeCredentials = (router) => !!(router?.pppoe || router?.radius)
+
+/**
+ * Banderas del método de control en el formulario del router. Son excluyentes:
+ * una sola puede estar encendida. El orden espeja el de
+ * CustomerProvisioningService::resolveControlMode() y el del trait
+ * NormalizesRouterControlMode del backend; si cambia en un lado tiene que
+ * cambiar en los tres.
+ */
+export const CONTROL_MODES = ['radius', 'simple_queue', 'control_pcq', 'hotspot', 'pppoe', 'dhcp_leases']
+
+/**
+ * Enciende `mode` y apaga los demás; si ya estaba encendido, lo apaga (un
+ * router puede quedar sin método). Al encender PPPoE asegura una limitación.
+ */
+export const setRouterControlMode = (form, mode) => {
+    const enable = !form[mode]
+    CONTROL_MODES.forEach((m) => { form[m] = false })
+    form[mode] = enable
+    if (mode === 'pppoe' && enable && !form.pppoe_limit_mode) {
+        form.pppoe_limit_mode = 'dynamic'
+    }
+}
+
+/** Datos legados con más de un método: se conserva el primero por prioridad. */
+export const normalizeRouterControlMode = (form) => {
+    const active = CONTROL_MODES.filter((m) => form[m])
+    if (active.length > 1) {
+        CONTROL_MODES.forEach((m) => { form[m] = false })
+        form[active[0]] = true
+    }
+}

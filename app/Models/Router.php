@@ -132,10 +132,9 @@ class Router extends Model
      * RouterOS defaults to 22; deployments that move SSH elsewhere set
      * puerto_ssh.
      *
-     * Ojo con llenar puerto_ssh a mano: el script de provisión ejecuta
-     * `/ip service set ssh port=22` en el cliente, así que PISA cualquier otro
-     * valor en el siguiente push. Si un equipo debe servir SSH fuera del 22,
-     * hay que cambiar también el script, no solo este campo.
+     * El script del túnel (VpnService::managementServicesBlock) deja el SSH
+     * del router en ESTE puerto. Hasta la 1.10.0 lo fijaba a 22 y pisaba el
+     * que el ISP hubiera puesto aquí.
      */
     public function sshPort(): int
     {
@@ -192,6 +191,25 @@ class Router extends Model
     public function getVpnTransportEffectiveAttribute(): string
     {
         return $this->vpnTransport();
+    }
+
+    /**
+     * `vpn_configured` en la ficha: ¿ya se le generó a este router el script
+     * del túnel? Generarlo deja la credencial del túnel guardada (L2TP:
+     * vpn_username; WireGuard: la clave pública del peer), así que es eso lo
+     * que se mira.
+     *
+     * Antes la ficha no lo sabía: «Editar router» abría con el interruptor
+     * «Activar Script» apagado aunque el equipo llevara meses conectado, y el
+     * operador creía que faltaba configurarlo.
+     *
+     * No dice si el túnel está ARRIBA: eso lo responde verify-vpn, en vivo.
+     */
+    public function getVpnConfiguredAttribute(): bool
+    {
+        return $this->usesWireguard()
+            ? filled($this->wg_public_key)
+            : filled($this->vpn_username);
     }
 
     public function usesWireguard(): bool

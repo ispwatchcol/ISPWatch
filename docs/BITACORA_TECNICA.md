@@ -12726,3 +12726,82 @@ resultado.
 `BoundedReconnectionTest` (20, con reloj falso). Se actualizó `ReconcileReconnectionsTest`, que
 fijaba la frecuencia horaria. Recorrido de navegador `tests/Browser/reconexion-acotada.mjs`, con
 un simulador del protocolo de RouterOS.
+
+## 154. El script del central abre SSH y API, y la ficha sabe si el router ya lo tiene — 2026-12-10
+
+**Qué pasaba.** Tres cosas, reportadas juntas por el usuario tras el caso Tocaima (§ 152):
+
+1. **El script no bastaba con copiar y pegar.** En CORE_TOCAIMA (RouterOS 7.25), el SSH tenía
+   *Available From* limitado a siete redes del ISP y ninguna era la del túnel (172.16.16.0/24). El
+   firewall aceptaba al central (regla `ISPWatch-CORE-MGMT`), pero RouterOS cortaba la conexión
+   antes de pedir la clave: los cortes salían con `<connection failed> 172.16.16.248:22`. El
+   operador tuvo que agregar la red a mano.
+2. **«Editar router» abría como si el router fuera nuevo.** El interruptor «Activar Script» era
+   un campo de pantalla (`form.script_activo`) que nunca se cargaba de la base. Un router con
+   meses de túnel abría con el interruptor apagado, y el operador creía que faltaba configurarlo.
+3. **Las pantallas Nuevo/Editar router** eran una sola columna de veinte campos sin agrupar, con
+   el mismo interruptor copiado once veces en cada archivo.
+
+**Qué cambió.**
+- **`VpnService::managementServicesBlock()`**, compartido por los scripts L2TP y WireGuard:
+  - Enciende SSH y API **en los puertos de la ficha** (`Router::sshPort()`, `puerto_api`). Antes
+    los fijaba a 22 y 8728 y pisaba lo que el ISP hubiera puesto: lo advertían los comentarios de
+    `Router::sshPort()`, ARQUITECTURA y BASE_DATOS.
+  - Suma la red del túnel a *Available From* de `ssh` y `api` cuando la lista está restringida.
+    Conserva lo que había; si la lista está vacía (entra cualquiera), no la toca.
+- **`vpn_configured` en `GET /api/routers/{id}`**: `vpn_username` en L2TP, `wg_public_key` en
+  WireGuard (`Router::getVpnConfiguredAttribute`).
+- **Pantallas.** El interruptor desaparece. Lo reemplaza la tarjeta *Conexión con el central*
+  (`components/routers/RouterTunnelPanel.vue`):
+  - Dibuja el túnel, dice el estado en palabras y comprueba el túnel al abrir si el script ya se
+    generó.
+  - Si no, ofrece *Generar script* con tres pasos numerados (copiar, pegar en la terminal,
+    comprobar).
+  - Las dos páginas quedaron por secciones (*Datos del equipo*, *Acceso al equipo*, *Red de
+    clientes*, *Control de clientes*, *Facturación*, *Notas y estado*), con piezas compartidas en
+    `components/routers/` y una barra de guardado fija al pie.
+  - El método de control se elige con tarjetas tipo radio.
+- **Crear un router lleva a su ficha** para generar el script en el acto (salvo RADIUS, que
+  vuelve a la lista: puede no tener MikroTik detrás, KAN-102). El usuario viene puesto como
+  `ispwatch`, que es el que el script crea.
+
+**Lo que se encontró por el camino.**
+- **«Comprobar conexión» borraba lo escrito.** Tras un `verify-vpn` exitoso, `RouterEdit` llamaba
+  a `loadRouterData()` y recargaba el formulario entero. Ahora solo se adopta lo que cambió el
+  servidor (la IP del túnel), y solo si el operador no lo tocó (`adoptServerValue`).
+- **Generar el script y guardar borraba el usuario de gestión.** `generateL2tpScript` deja
+  `user_rb = ispwatch` en la base, pero el formulario seguía con el campo vacío. Un «Guardar» a
+  continuación mandaba `user_rb: ""`. Hoy la ficha relee el usuario y la marca de contraseña
+  guardada al generar. El recorrido lo comprueba.
+- **La ayuda de *Failover* prometía una función inexistente** (P-143): ahora dice que no se usa.
+- **«Nuevo router» crea la facturación aunque el interruptor esté apagado** (P-152). Se
+  documenta y no se toca: un router sin fila de `billing` no es lo mismo que uno con los días
+  vacíos.
+
+**Decisiones.**
+- **`address=` vs `available-from=`.** RouterOS v6 y los v7 anteriores llaman `address` a la
+  propiedad. Los v7 recientes la llaman `available-from`, y no consta que todos acepten el nombre
+  viejo. En un `set` literal, un parámetro desconocido es **error de sintaxis del script entero**.
+  Por eso se lee la que haya con `print as-value` (una clave ausente no rompe nada) y se escribe
+  con `[[:parse …]]`, que evalúa la línea en tiempo de ejecución.
+- **Si la lista está vacía no se toca.** Vacía significa «entra cualquiera»: escribir la red del
+  túnel la **cerraría** a todo lo demás, incluido el propio ISP.
+- **Solo `ssh` y `api`.** Son los que usa el central. Winbox y www son del ISP.
+- **La tarjeta comprueba el túnel sola al abrir.** Es una lectura de `/ppp active` en el CORE (o
+  de los peers en WireGuard): barata y sin efectos en el router. Como antes, `verify-vpn` corrige
+  `router.ip` con la IP del túnel.
+- **El script no se pide solo.** `GET …/vpn-script` re-sincroniza el secret en el CORE, así que se
+  pide solo al pulsar *Ver script*.
+
+**Pendiente.** El bloque de *Available From* está probado como texto (`VpnScriptTest`), **no en un
+RouterOS real**. Hay que verlo en `/log` la primera vez que se pegue en un v6 y en un v7 (P-151).
+En Tocaima falta todavía lo operativo del § 152: liberar almacenamiento (*could not save
+configuration changes*) y poner la misma contraseña nueva en el router y en ISPWatch.
+
+**Pruebas.** `VpnScriptTest` (+3: *Available From*, puertos de la ficha, el mismo bloque en
+WireGuard) y `RouterShowsVpnConfiguredTest` (3). Recorrido de navegador
+`tests/Browser/router-script-y-pantallas.mjs` (6 pasos) con el simulador de la API de RouterOS:
+- crear y caer en la ficha;
+- generar el script y ver la red del túnel y el usuario `ispwatch` en el formulario;
+- abrir un router conectado (en tema oscuro y claro);
+- un comentario que sobrevive a *Comprobar conexión* y se guarda.

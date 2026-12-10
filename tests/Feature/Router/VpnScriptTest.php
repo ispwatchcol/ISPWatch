@@ -112,6 +112,62 @@ class VpnScriptTest extends TestCase
         ));
     }
 
+    #[Test]
+    public function el_script_abre_ssh_y_api_a_la_red_del_central(): void
+    {
+        // Tocaima, 2026-12-09: el ISP había restringido «Available From» del
+        // SSH a sus redes. El firewall aceptaba al central, pero RouterOS
+        // cortaba la conexión antes de pedir la clave y los cortes fallaban
+        // con «connection failed». Pegar el script debe bastar para arreglarlo.
+        $script = $this->l2tpScriptFor($this->router());
+
+        $this->assertStringContainsString(':foreach svc in={"ssh";"api"} do={', $script);
+        // Las dos versiones de la propiedad: v7 recientes y v6.
+        $this->assertStringContainsString('($row->"available-from")', $script);
+        $this->assertStringContainsString('($row->"address")', $script);
+        // La red del túnel (sin tenant, el supernet) es la que se suma…
+        $this->assertStringContainsString('[:find [:tostr $allowed] "172.16.0.0/12"]', $script);
+        $this->assertStringContainsString('$list . "172.16.0.0/12"', $script);
+        // …y se escribe con :parse: un `available-from=` literal no parsea en v6.
+        $this->assertStringContainsString('[[:parse ("/ip service set [find name=" . $svc', $script);
+        $this->assertDoesNotMatchRegularExpression('/^\s*\/ip service set \S+ available-from=/m', $script);
+
+        // Las variables de RouterOS llegan tal cual, no interpoladas por PHP.
+        $this->assertStringNotContainsString('__MGMT_NET__', $script);
+        $this->assertSame(
+            substr_count($script, '{'),
+            substr_count($script, '}'),
+            'llaves desbalanceadas: la terminal se quedaría esperando'
+        );
+    }
+
+    #[Test]
+    public function el_script_respeta_los_puertos_de_la_ficha(): void
+    {
+        // Iban fijos a 22 y 8728: un ISP con el SSH en el 2200 lo perdía al
+        // pegar el script, e ISPWatch seguía marcando al 2200.
+        $router = $this->router();
+        $router->update(['puerto_ssh' => 2200, 'puerto_api' => 8729]);
+
+        $script = $this->l2tpScriptFor($router->fresh());
+
+        $this->assertStringContainsString('/ip service set ssh disabled=no port=2200', $script);
+        $this->assertStringContainsString('/ip service set api disabled=no port=8729', $script);
+
+        $porDefecto = $this->l2tpScriptFor($this->router());
+        $this->assertStringContainsString('/ip service set ssh disabled=no port=22', $porDefecto);
+        $this->assertStringContainsString('/ip service set api disabled=no port=8728', $porDefecto);
+    }
+
+    #[Test]
+    public function el_script_wireguard_abre_los_servicios_igual(): void
+    {
+        $source = file_get_contents(app_path('Services/VpnService.php'));
+
+        $this->assertSame(2, substr_count($source, '$this->managementServicesBlock($router, $mgmtNet)'));
+        $this->assertSame(0, substr_count($source, '/ip service set ssh disabled=no port=22'));
+    }
+
     private function router(): Router
     {
         // Sin tenant a propósito: con tenant, generateL2tpScript sincroniza

@@ -3236,6 +3236,10 @@ lee. Hasta el § 148, `RouterEdit.vue` decía además «servidores de **WispHub*
 **Recomendación.** Quitar el campo de los dos formularios (la columna puede quedar) o
 implementar la función. No tenerlo a la vista prometiendo algo que no existe.
 
+> **Mitigado en el § 154 (1.10.0):** los iconos muertos se quitaron y la ayuda ahora dice
+> «Solo de referencia: ISPWatch todavía no lo usa». El campo sigue a la vista: la decisión de
+> quitarlo o implementarlo sigue abierta.
+
 ### 📋 P-144 · «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1
 
 En la configuración de facturación del router el campo admite `0`, pero
@@ -3347,6 +3351,36 @@ cliente de **otro** router sano puede esperar detrás de ellos.
 
 **Recomendación.** Tras el primer agotamiento por tiempo contra un router, saltar sus demás
 clientes en esa corrida.
+
+### ✅ P-151 · El script del central no abría «Available From» de SSH y API
+
+El script L2TP/WireGuard aceptaba al central en el **firewall** (`ISPWatch-CORE-MGMT`), pero no
+en `/ip service`. Un ISP que restringe *Available From* del SSH a sus redes deja fuera al central
+aunque el firewall lo acepte: RouterOS corta la conexión antes de pedir la clave y el CORE solo ve
+`<connection failed>`. Fue CORE_TOCAIMA el 2026-12-09: el SSH aceptaba siete redes, ninguna la del
+túnel (172.16.16.0/24). El script tampoco respetaba `puerto_ssh` / `puerto_api`: los devolvía a
+22 y 8728.
+
+**Resuelta el 2026-12-10 (§ 154, 1.10.0).** `VpnService::managementServicesBlock()` suma la red
+del túnel a *Available From* de `ssh` y `api` cuando la lista está restringida (vacía = no la
+toca), lee `available-from` o `address` según la versión y escribe con `:parse`. Los puertos
+salen de la ficha. Probado: el texto generado (`VpnScriptTest`). **No probado en un RouterOS
+real**: la primera vez que se pegue en un equipo v6 y en uno v7, mirar `/log` por «Available From».
+
+### 📋 P-152 · «Nuevo router» crea la configuración de facturación aunque el interruptor esté apagado
+
+`RouterAdd.vue` manda siempre `billing` en el alta (antes y después del § 154), así que
+`RouterController::store` crea una fila de `billing` con los días vacíos aunque el operador haya
+dejado **Facturar este router** apagado. Al abrir *Editar router*, el interruptor aparece
+encendido. No factura nada, porque sin días no hay evento, pero confunde.
+
+**Por qué no se tocó en el § 154.** No mandar `billing` deja al router **sin** fila de facturación,
+que no es lo mismo que una fila con los días vacíos. Hay que revisar antes qué leen
+`billing:verify-monthly`, el tope de facturación y el alta de clientes cuando
+`billing_router_id` es `NULL`.
+
+**Recomendación.** Revisar esos lectores y, si toleran el `NULL`, mandar `billing` solo con el
+interruptor encendido.
 
 ## 8. Tabla consolidada
 
@@ -3531,13 +3565,15 @@ clientes en esa corrida.
 | **P-140** | `email_tenant` sin índice único: el alta de clientes autogenera usuarios repetidos y valida la unicidad distinguiendo mayúsculas | Dos cuentas con el mismo usuario; desde 1.6.1 el login las separa por contraseña | 🟡 Media | 📋 Pendiente · contar duplicados, índice único sobre `LOWER(email_tenant)` |
 | **P-141** | Un router RADIUS sólo ofrece planes PPPoE (decisión del § 148) | Un AAA que autentique HotSpot no tendría planes ni campos | 🟢 Baja | 📋 Pendiente · sólo si aparece el caso: campo «qué autentica el AAA» |
 | **P-142** | En RADIUS se exige la contraseña PPPoE, pero la API partner no la publica | La contraseña vive en ISPWatch y en el AAA sin conciliar; el ISP la carga dos veces | 🟡 Media | 📋 Decisión de producto: opcional en RADIUS o dato de referencia |
-| **P-143** | El campo «Failover» del router se guarda y nada lo usa | El formulario promete una función que no existe | 🟢 Baja | 📋 Pendiente · quitar el campo o implementarlo |
+| **P-143** | El campo «Failover» del router se guarda y nada lo usa | El formulario promete una función que no existe | 🟢 Baja | 🟡 Mitigada (§ 154): la ayuda dice que no se usa · falta quitarlo o implementarlo |
 | **P-144** | «Suspender tras X facturas vencidas» acepta 0 y lo trata como 1 | Quien escribe 0 cree haber configurado otra cosa | 🟢 Baja | 📋 Pendiente · `min=1` en el campo y en la validación |
 | **P-145** | Suspender/Activar muestra aviso verde aunque el router no haya aplicado el cambio (`success: false` ignorado en `Customers.vue`) | El operador cree que cortó y el cliente sigue navegando hasta el reconciliador | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 152): aviso amarillo con el motivo real del router |
 | **P-146** | WireGuard apagado (§ 150) con tres huecos sin cerrar: «Verificar VPN» solo mira L2TP, el transporte no se ve en pantalla, objetos `ISPWatch-WG` en el CORE | Si alguien lo reenciende, se repite lo de Tocaima | 🟡 Media | ✅ Resuelta 2026-12-07 (§ 151): verificación por transporte, transporte en la ficha y `vpn:wireguard-residue` |
 | **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | ✅ Resuelta 2026-12-07 (§ 151): no afirma el reset y revisa primero la dirección |
 | **P-149** | Un router que calla o cierra la conexión se lee como éxito | Un corte puede darse por aplicado sin estarlo (hallado en § 153) | 🟡 Media | 📋 Pendiente · la reconexión ya no cae en esto con un router mudo |
 | **P-150** | Con varios routers caídos, `billing:reconcile-reconnections` atiende dos clientes por corrida | Un cliente de un router sano puede esperar detrás de los de uno caído | 🟢 Baja | 📋 Pendiente · saltar el resto del router tras el primer agotamiento |
+| **P-151** | El script del central no abría *Available From* de SSH/API ni respetaba `puerto_ssh`/`puerto_api` | Con el SSH restringido a las redes del ISP, el central no entraba aunque el firewall lo aceptara (Tocaima, 2026-12-09) | 🟡 Media | ✅ Resuelta 2026-12-10 (§ 154): el script suma la red del túnel y usa los puertos de la ficha |
+| **P-152** | «Nuevo router» crea la facturación aunque el interruptor esté apagado | *Editar router* abre con «Facturar este router» encendido y sin días | 🟢 Baja | 📋 Pendiente · revisar quién lee `billing_router_id = NULL` y mandar `billing` solo si está encendido |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
