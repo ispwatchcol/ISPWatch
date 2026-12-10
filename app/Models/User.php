@@ -55,6 +55,9 @@ class User extends Authenticatable implements MustVerifyEmail
 
     protected $casts = [
         'status' => 'boolean',
+        // Sin el cast SQLite devuelve 1/0 y las comparaciones estrictas fallan.
+        // NO va en $fillable: nadie se hace superadministrador por la API.
+        'is_superadmin' => 'boolean',
         'last_access' => 'datetime',
         'deleted_at' => 'datetime',
         'permissions' => 'array',

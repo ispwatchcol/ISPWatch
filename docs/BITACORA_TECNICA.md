@@ -4,9 +4,15 @@
 > relevante, módulos de negocio y trazabilidad entre componentes.
 > Documento pensado para mantenimiento a largo plazo: **si cambias código, actualiza aquí.**
 
-**Última actualización:** 2026-12-07 · Rama: `fix/corte-muestra-error-real`
+**Última actualización:** 2026-12-10 · Rama: `chore/kan-129-r3-tooling`
 
 Últimos bloques de trabajo, unificados en esta rama:
+
+- **Contexto para agentes de IA (2026-11-03, § 119):** `CLAUDE.md` pasa de dos reglas a un mapa
+  del proyecto con las reglas que no se ven en el código, un índice de `/docs` y el protocolo de
+  Jira. Se instala Laravel Boost (guías de Laravel 12 y servidor MCP) recortado en
+  `config/boost.php`: sin `database-query` ni `tinker`, porque el `.env` local ve producción, y
+  sin la guía de Pint, porque el código no está formateado con Pint.
 
 - **La hoja de instalación ya no tiene campos de equipo a mano (2026-10-11, § 114):** marca,
   modelo y MAC del módem, serial ONU, antena y «otros insumos» repetían lo que ya registra la
@@ -311,7 +317,7 @@ ISPWatch/
 | `app/Services` | Lógica de negocio y orquestación | La mayoría de los cambios funcionales |
 | `app/Services/MikroTik` | Todo lo que habla RouterOS. **Un manager por recurso** | Al tocar la integración de red |
 | `app/Traits` | Comportamiento transversal (multi-tenancy, secuencias) | Rara vez |
-| `database/migrations` | Evolución del esquema. **Siempre `migrate:both`** | Al cambiar el esquema |
+| `database/migrations` | Evolución del esquema. En local, `migrate` sólo en `ispwatch_dev`; `public` migra al desplegar | Al cambiar el esquema |
 | `resources/js/pages` | Una página = una ruta del SPA | UI |
 | `resources/js/services/api` | Cliente HTTP por dominio | Al añadir endpoints |
 | `resources/views/documents` | Plantillas Blade de PDF y sus *shells* | Al cambiar documentos legales |
@@ -346,7 +352,7 @@ ISPWatch/
 | `PruneTrafficHistory.php` | `traffic:prune {--days=30}` | Poda muestras finas |
 | `VerifyVpnTunnels.php` | `vpn:verify-tunnels {--stale=15} {--no-mail}` | Salud del túnel por router: `last-handshake` en WireGuard, `/ppp active` en L2TP. Solo lee |
 | `CleanWireguardResidue.php` | `vpn:wireguard-residue {--apply} {--stale=60}` | Lista lo que ISPWatch dejó de WireGuard en el CORE; con `--apply` retira lo suyo sin uso (§ 151). Las reglas, en `App\Support\WireguardResidue` |
-| `MigrateBothSchemas.php` | `migrate:both` | **Aplica migraciones a `ispwatch_dev` y `public`** |
+| `MigrateBothSchemas.php` | `migrate:both` | Migraciones en ambos esquemas. **Se niega contra Supabase** (§ 158) |
 | `SyncDevFromPublic.php` | `db:sync-dev` | Copia producción → desarrollo |
 | `FixSequences.php` | `db:fix-sequences` | Repara secuencias PostgreSQL |
 | `MigrateDocumentsToS3.php` | `documents:migrate-to-s3 {--dry-run}` | Migra documentos locales a S3 |
@@ -12847,3 +12853,136 @@ WireGuard) y `RouterShowsVpnConfiguredTest` (3). Recorrido de navegador
 - generar el script y ver la red del túnel y el usuario `ispwatch` en el formulario;
 - abrir un router conectado (en tema oscuro y claro);
 - un comentario que sobrevive a *Comprobar conexión* y se guarda.
+
+---
+
+## 156. Contexto para agentes de IA: `CLAUDE.md` con mapa del proyecto + Laravel Boost — 2026-12-10
+
+> Portado a `main` en KAN-129 · R3 desde `86be442` (respaldo de `develop`), donde era el § 119 del
+> 2026-11-03. Cambios al portarlo: sin el flujo `develop`, y `browser_logs_watcher` apagado (§ 158).
+
+**Por qué.** `CLAUDE.md` —lo único que un agente lee solo al abrir el repositorio— tenía una
+regla (la documentación). Todo lo demás vivía en `/docs`, que pesa ~1,8 MB y no se puede
+leer entero en cada sesión. Resultado: cada sesión gastaba miles de líneas de lectura en
+reorientarse, y un agente que no las leía partía sin saber que el `.env` local ve producción, que
+`migrate:both` escribe en ella o que SQLite esconde la mitad de las trampas.
+
+**Qué se hizo.**
+
+- **`CLAUDE.md`** ganó, encima de la regla de documentación: nota de precedencia, contexto rápido
+  (stack, mapa «dónde va cada cosa»), las nueve reglas que no se ven leyendo el código, un índice
+  de `/docs` por pregunta, el principio «verificar en código y `git log` antes de afirmar» y el
+  protocolo de Jira (KAN; *In Review* al abrir PR, *Done* lo marca una persona; qué no se hace
+  sin preguntar).
+- **Laravel Boost 2.10** (`laravel/boost`, dev). Aporta guías de Laravel 12 / PHPUnit, cuatro
+  skills (`laravel-best-practices`, `testing-best-practices`, `tailwindcss-development`,
+  `infer-conventions`) y un servidor MCP (`.mcp.json` → `php artisan boost:mcp`) con esquema de
+  BD, logs, último error y búsqueda en la documentación oficial según la versión instalada.
+- **`config/boost.php`** publicado para recortarlo. Fuera: las herramientas `database-query` y
+  `tinker` (el `.env` local apunta a Supabase, donde `public` es producción), y las guías de
+  Pint, Livewire/Volt, Laravel Cloud y Herd, que no aplican. `boost.json` registra el agente
+  `claude_code` para que `boost:update` funcione.
+
+**Decisiones.**
+
+- **Excluir `database-query` aunque sea de solo lectura.** Corre dentro de una transacción
+  `READ ONLY`, así que no puede escribir; pero sí leer `public.customer_profile`, y eso mete
+  datos personales de clientes reales en el contexto de un modelo. La estructura —que es lo
+  útil para escribir migraciones— la da `database-schema`.
+- **Excluir la guía de Pint.** `vendor/bin/pint --test` falla en casi todo `app/`: el código
+  nunca se formateó con Pint. La guía obliga a pasarlo por cada archivo tocado, lo que haría que
+  un fix de una línea traiga cientos de líneas de formato. Adoptar Pint es una decisión aparte
+  (MEJORAS P-158).
+- **Precedencia explícita.** La guía `foundation` de Boost dice «solo crea documentación si el
+  usuario lo pide», lo contrario de nuestra regla. No se puede excluir esa guía, así que la nota
+  de precedencia al inicio de `CLAUDE.md` deja claro cuál manda.
+
+**Verificado.** El servidor MCP responde a `initialize` y `tools/list`; la lista no incluye
+`database-query` ni `tinker`. Boost no arranca en tests (`runningUnitTests()`) ni fuera de
+`local`/debug.
+
+**Lo que esto no da.** Boost no escribe ni mantiene `/docs` ni sabe nada del negocio: eso sigue
+siendo la sección propia de `CLAUDE.md`, que hay que mantener a mano. Ningún archivo evita del
+todo que un agente alucine; lo que lo reduce es que sepa dónde verificar.
+
+---
+
+## 157. Migraciones sólo en `ispwatch_dev` desde local, y el panel de failover vuelve a cargar — 2026-12-10
+
+> Portado a `main` en KAN-129 · R3 desde `f556241` (respaldo de `develop`), donde era el § 124 del
+> 2026-11-07. `main` seguía con los dos fallos.
+
+### La regla de `migrate:both` estaba al revés
+
+`CLAUDE.md`, `MANUAL_DESARROLLADOR` § 5, `BASE_DATOS` y `ARQUITECTURA` decían «siempre
+`migrate:both`». Ese comando aplica la migración también en `public`, es decir, cambia producción
+desde una máquina local **antes** de que el código que la usa esté desplegado. El flujo real es
+otro: App Platform corre `php artisan migrate --force` en el job `migrate` (*PRE_DEPLOY*) en cada
+push a `main`. Desde local sólo se migra `ispwatch_dev`. Lo corrigió el responsable del proyecto
+el 2026-11-04 y ahora la documentación lo dice igual. Las entradas antiguas de esta bitácora que
+mencionan `migrate:both` se dejan como están: registran lo que se hizo entonces.
+
+Al revisar el texto apareció otra trampa: `db:sync-dev` llama a `migrate:both --force` antes de
+copiar, salvo con `--no-migrate`. Los dos comandos se corrigieron en el § 158.
+
+### `GET /api/billing/action-logs` fallaba en PostgreSQL justo cuando había algo que mostrar
+
+El panel de «Acciones masivas → failover de facturación» pedía
+`customer.customerProfile:id,user_id,name,last_name,phone`. `customer_profile` **no tiene** `id`
+(su clave es `user_id`) **ni** `phone`. Desde el 2026-05-27 (`ce6028f`), en PostgreSQL la carga
+del perfil lanza *column does not exist* y la petición responde 500. Con la lista vacía no se
+nota, porque el *eager load* no llega a ejecutarse. Por eso sólo fallaba cuando había facturas
+fallidas que revisar. El reintento individual (`POST …/{id}/retry`) tenía el mismo `:id`. Es la
+misma causa que el `TicketLinkController` (trampa 60 del manual): SQLite toma el
+identificador desconocido entre comillas como un literal y los tests no lo ven.
+
+**Corrección.** Las dos cargas piden `customerProfile:user_id,name,last_name`. La pantalla sólo
+usa nombre y apellido (`MassActions.vue`, `logCustomerName`), así que quitar `phone` no le quita
+nada. `tests/Feature/Billing/BillingActionLogEndpointTest.php` cubre el listado y el reintento
+(con `BillingService` simulado). En SQLite pasan con y sin el arreglo; quien los hace fallar es el
+job PostgreSQL del CI.
+
+---
+
+## 158. Cierre de KAN-129: agentes, migraciones, `is_superadmin` y por qué no hay `develop` — 2026-12-10
+
+R3, la última parte del rescate de `backup/develop-cno`. Entran `86be442` (§ 156) y `f556241`
+(§ 157). Lo demás es nuevo.
+
+### `migrate:both` se niega y `db:sync-dev` sólo migra desarrollo
+
+La salvaguarda de KAN-95 **no frenaba `migrate:both`**: mira el esquema con el que arranca el
+comando (`ispwatch_dev`), y éste salta a `public` después. Ahora pregunta por el **host**
+(`ProductionDatabaseGuard::isManagedConnection`) y termina con error.
+
+- **Negarse y no avisar**: con `--force`, o lanzado por un agente, nadie lee un aviso.
+- **`db:sync-dev` no se niega**: traer datos a desarrollo es legítimo. Sólo deja de migrar `public`,
+  y si la migración de `ispwatch_dev` falla se detiene **antes** de borrar.
+
+### `users.is_superadmin` ya tiene migración
+
+Existía en producción sin que ninguna migración la creara. `2026_12_11_000001` la crea si falta y
+no toca nada si existe; su `down()` está vacío para no borrar valores reales. `User` gana el cast
+`boolean`: sin él, SQLite devuelve `1` y el `!== true` de `SupportReportController` dejaba fuera al
+superadministrador. Los lectores de la marca no cambian.
+
+### Decisión: no se usa el flujo `develop`
+
+No se rescatan `ad76edf` ni el PR #331. **Una tarea = una rama desde `main` = un PR contra
+`main`.** Con `develop` se acumularon semanas de trabajo que nunca llegaron a `main`, y rescatarlo
+costó KAN-129 entero (R1, R2 y R3). Dos ramas largas sólo compensan si alguien hace releases, y
+aquí nadie los hacía. Lo que `develop` quería evitar (que cada merge sea un despliegue sin revisar)
+se resuelve protegiendo `main` (P-159). `tests.yml` no depende de `develop`.
+
+### Secretos en un repositorio público
+
+`.claude/settings.json` llevaba un token Bearer dentro de comandos autorizados; se quitó. No se
+reescribe el historial: lo filtrado se revoca (P-160).
+
+### Boost
+
+`browser_logs_watcher` queda apagado: inyecta un script en las páginas locales. Al servicio web no se
+le añade un `build_command`: podría reemplazar el build del buildpack y dejar el panel sin
+`vite build` (P-161).
+
+**Pruebas.** `SuperadminFlagTest`, `SchemaCommandsStayInDevTest` y `BillingActionLogEndpointTest`.

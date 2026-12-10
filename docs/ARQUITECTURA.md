@@ -1107,8 +1107,8 @@ servidor envió algo de verdad; afirmar lo contrario ensuciaría la constancia d
 | `contracts:remind-unsigned {--after=24} {--dry-run}` | **Un** recordatorio por enlace de firma sin usar (emite uno nuevo: el viejo no se puede reenviar) |
 | `traffic:collect` | Muestreo de contadores WAN |
 | `traffic:prune {--days=30}` | Poda de muestras finas |
-| `migrate:both` | **Aplica migraciones a `ispwatch_dev` y `public` a la vez** |
-| `db:sync-dev` | Copia `public` → `ispwatch_dev` |
+| `migrate:both` | Migraciones en `ispwatch_dev` y `public`. **Se niega contra Supabase**: `public` migra en el despliegue (job `migrate`, *PRE_DEPLOY*) |
+| `db:sync-dev` | Migra `ispwatch_dev` y copia en él los datos de `public` |
 | `db:fix-sequences` | Repara secuencias de PostgreSQL desincronizadas |
 | `documents:migrate-to-s3 {--dry-run}` | Migra documentos locales a S3 |
 | `documents:audit-storage {--tenant=} {--show=50}` | **Solo lectura.** Lista los documentos de cliente sin archivo en S3, separa los anteriores al 2026-07-29 y no cuenta como perdido un error de consulta (P-9) |
@@ -1122,7 +1122,8 @@ servidor envió algo de verdad; afirmar lo contrario ensuciaría la constancia d
 - **Motor:** PostgreSQL sobre Supabase (pooler `aws-0-us-east-1.pooler.supabase.com:5432`).
 - **Separación dev/prod por esquema:** la variable `DB_SCHEMA` selecciona `public`
   (producción) o `ispwatch_dev` (desarrollo) **dentro de la misma base de datos**.
-  Por eso existe el comando `migrate:both`.
+  Desde local se migra sólo `ispwatch_dev`; `public` migra en el despliegue (job `migrate`
+  de App Platform). `migrate:both` se niega a correr contra Supabase (§ 158 de la bitácora).
 - **55 tablas de aplicación** + tablas de infraestructura Laravel (`cache`, `jobs`,
   `sessions`, `migrations`, `personal_access_tokens`) + tablas PostGIS
   (`spatial_ref_sys`, vistas `geometry_columns`/`geography_columns`).

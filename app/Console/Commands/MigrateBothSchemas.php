@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Support\ProductionDatabaseGuard;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 
@@ -13,12 +14,25 @@ class MigrateBothSchemas extends Command
                             {--path= : Path to a specific migration file}
                             {--force : Force run in production}';
 
-    protected $description = 'Run migrations on both ispwatch_dev and public schemas';
+    protected $description = 'Run migrations on both ispwatch_dev and public schemas (se niega contra la base administrada)';
 
     public function handle(): int
     {
         if (config('database.default') !== 'pgsql') {
             $this->error('This command only works with PostgreSQL.');
+            return 1;
+        }
+
+        // `public` migra SOLO en el despliegue (job `migrate`, PRE_DEPLOY). La
+        // salvaguarda de consola no cubre este comando: mira el esquema con el
+        // que arrancó (`ispwatch_dev`), y aquí se salta a `public` después.
+        // Se niega en vez de avisar: con `--force` nadie lee un aviso (KAN-129).
+        if (ProductionDatabaseGuard::isManagedConnection((array) config('database.connections.pgsql'))
+            && ! ProductionDatabaseGuard::overridden()) {
+            $this->error('migrate:both está desactivado contra la base administrada: escribiría en «public», que es producción.');
+            $this->line('  En local:      php artisan migrate   (solo ispwatch_dev)');
+            $this->line('  En producción: se migra sola al desplegar main (job «migrate» de App Platform).');
+
             return 1;
         }
 

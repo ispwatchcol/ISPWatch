@@ -36,3 +36,6 @@ Thumbs.db
 # Especificación de despliegue REAL (con secretos). Solo la plantilla se versiona.
 .do/deploy.yaml
 .do/*.local.yaml
+
+# Permisos locales de Claude Code: no se versionan.
+.claude/settings.local.json
