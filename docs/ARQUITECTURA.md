@@ -2335,7 +2335,7 @@ catálogo** —no hay `ticket_status` nuevos, ni migración de datos— y cambia
 
 | | Formal | Simple |
 |---|---|---|
-| Matriz | `TRANSICIONES` | `destinosSimples()`: desde cualquier estado vivo → `en_intervencion`, las 5 esperas, `duplicado` |
+| Matriz | `TRANSICIONES` | `destinosSimples()`: desde cualquier estado vivo → `en_intervencion`, las 5 esperas, `duplicado`, `asociado_incidente_masivo` (§ 15.10) |
 | Se cierra desde | `PUEDE_CERRAR_DESDE` | cualquier estado vivo (`puedeCerrarDesde()`) |
 | Requisitos | `REQUISITOS_DE_CIERRE` + prueba final + regla 9 | sólo `solution` (`requisitosDeCierre()`) |
 | Etiquetas | las del catálogo | `ETIQUETAS_SIMPLES` («Abierto», «En proceso»…) |
@@ -2430,6 +2430,60 @@ estados. Lo que mide cada tiempo, sobre ESE modelo:
   (`users.is_superadmin`), como antes; cualquier otro, 403. `export` exige siempre un ISP.
 - **Sólo lectura.** El controlador no mueve estados ni escribe historial. `TicketWorkflow::esPausa()`
   y `SupportTicket::historyEvents()` son lecturas añadidas para esto.
+- **Duplicados y asociados no tienen tiempo propio** (§ 15.10): no entran en ninguna de las tres
+  filas de la tabla de arriba.
+
+### 15.10 Incidentes masivos, duplicados y afectación (KAN-129 R2b · 2026-12-10)
+
+| Pieza | Qué hace |
+|---|---|
+| `support_ticket.modality` / `parent_ticket_id` / `duplicate_of_id` | El modelo (BASE_DATOS § 4.15) |
+| `TicketWorkflow::VINCULO_REQUERIDO` | Qué destino exige qué vínculo |
+| `App\Services\TicketIncidentService` | Las reglas: quién puede ser duplicado o asociarse, abiertos del cliente, incidentes activos en su red, reincidencia y afectación |
+| `TicketLinkController` | Sólo lectura: `open-for`, `network-elements` y `links` |
+| `SupportTicketController::updateStatus()` | Escribe vínculo y estado juntos |
+| `SupportTicketController::arrastrarAsociados()` | El masivo que vuelve se lleva a sus asociados |
+| `components/support/Ticket{LinkPicker,RelationsCard,ImpactCard}.vue` | Elegir el vínculo, ver relaciones y ver o corregir la afectación |
+
+Decisiones:
+
+- **Un masivo es un ticket, no una tabla nueva.** Hereda estados, historial, intervenciones y
+  cierre. Lo distinguen `modality` y que **no tiene cliente**: `$ticket->user->…` revienta con él.
+  Por eso no se cobra (422) ni puede quedarse sin elemento de red.
+- **Vincular es transicionar.** El vínculo viaja en `PATCH .../status`, en la misma transacción.
+  No puede quedar un duplicado sin original. El permiso es el de siempre, `ticket_transition`.
+- **El objetivo se busca por el ISP del TICKET**, no por el scope: a un superadministrador el scope
+  no lo acota. Se bloquean las dos filas, en orden de id.
+- **El padre arrastra el restablecimiento, no el cierre.** Que el nodo vuelva no confirma la causa
+  de cada cliente.
+- **Servicio = cliente** mientras siga D-01. **Infraestructura = elemento de red** (`sectorial`) con
+  sus ancestros por `parent_id`: la caída de un nodo afecta a los AP que cuelgan de él.
+
+**Los dos modos.** El simple nunca pasa por `servicio_restablecido`: va de «En proceso» a cerrado.
+Arrastrar sólo en ese estado dejaría colgados a los asociados de un ISP simple, así que el arrastre
+se dispara en `RESTABLECE_ASOCIADOS` (`servicio_restablecido`, `en_observacion` y `cerrado`, venga
+el cierre de donde venga). Los asociados quedan en `servicio_restablecido`, que el simple muestra
+como «Resuelto» y desde el que su botón principal es **Cerrar ticket**.
+
+**Las métricas.** Un masivo con 40 asociados es **una** falla resuelta, no 41:
+
+| Ticket | Resueltos y tiempos (mediana, P90, P95) | Total y por estado |
+|---|---|---|
+| Masivo | Cuenta una vez | Sí |
+| Asociado (`parent_ticket_id`), también ya cerrado | **No** | Sí |
+| Duplicado, aunque traiga un `resolved_at` de antes | **No** | Sí |
+
+El CSV trae esas filas con las horas **en blanco**, para que el P90 recalculado en Excel cuadre con
+el tablero. Si un asociado resulta ser otra falla y vuelve a trabajo, se **suelta** del masivo
+(`incident_unlinked`) y vuelve a contar.
+
+**Afectación.** Servicios afectados ≠ contactos: un nodo con 120 clientes puede generar 15 llamadas.
+Los minutos-cliente se calculan al leer, con `TicketMetrics::momentoDeSolucion()` —el mismo criterio
+de los tiempos—, y el tablero sólo suma los de incidentes ya restablecidos.
+
+**Entre dos tickets, la página se monta de nuevo.** «Relaciones» enlaza de `/support/5` a
+`/support/7`: es la misma ruta y Vue reutilizaba el componente, con la dirección nueva y el ticket
+viejo en pantalla. La ruta lleva `meta.remountOnChange` y `DefaultLayout.vue` le pone clave.
 
 ---
 

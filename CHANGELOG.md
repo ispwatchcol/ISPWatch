@@ -17,6 +17,33 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.10.0] — 2026-12-10
+
+Soporte: fallas masivas y tickets repetidos. Detalle en la bitácora técnica, sección 154.
+
+### Añadido
+
+- **Incidentes masivos.** Al crear un ticket se elige **Individual** o **Masivo**. El masivo se
+  radica sobre el elemento de red que falló y los tickets de los clientes se le asocian. Cuando
+  vuelve el servicio, los asociados pasan con él a *Servicio restablecido*, sin cerrarse solos.
+- **Duplicados.** Marcar un ticket como duplicado pide decir de cuál.
+- **Aviso al crear** si hay una falla masiva en la red de ese cliente.
+- **Relaciones y Afectación** en el detalle: incidente, asociados, duplicados, si la falla se
+  repite, cuántos servicios se afectaron y por cuánto tiempo.
+- **En la cola**, la etiqueta *Masivo*, un vistazo a sus asociados y un filtro por tipo.
+- **En Estadísticas**, incidentes, servicios afectados, minutos-cliente y reincidencia. La
+  exportación trae las columnas nuevas.
+
+### Cambiado
+
+- **Los duplicados y los tickets asociados a un masivo ya no cuentan como resueltos** ni en los
+  tiempos de atención: los resolvió otro ticket. Si los usabas, esas cifras pueden bajar.
+
+### Corregido
+
+- **Pasar de un ticket a otro** desde un enlace dejaba en pantalla el ticket anterior.
+- **Las fechas** de la lista, del detalle y de la ficha del cliente salen siempre en hora de Bogotá.
+
 ## [1.9.0] — 2026-12-09
 
 Registrar un pago ya no se queda esperando al router. Detalle en la bitácora técnica, sección 153.
