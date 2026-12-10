@@ -8,7 +8,7 @@ use Illuminate\Support\Facades\DB;
 class SyncDevFromPublic extends Command
 {
     protected $signature = 'db:sync-dev
-                            {--no-migrate : Skip running migrations before sync}
+                            {--no-migrate : No migrar ispwatch_dev antes de copiar}
                             {--tables= : Comma-separated list of specific tables to sync}
                             {--yes : Skip confirmation prompt}';
 
@@ -39,8 +39,14 @@ class SyncDevFromPublic extends Command
         // 1. Sync structure first
         if (!$this->option('no-migrate')) {
             $this->info('');
-            $this->info('▶ Syncing schema structure (migrate:both)...');
-            $this->call('migrate:both', ['--force' => true]);
+            $this->info('▶ Syncing schema structure (migrate, solo ispwatch_dev)...');
+
+            // Antes de borrar nada: copiar sobre una estructura a medias
+            // dejaría ispwatch_dev vacío.
+            if ($this->migrateDevSchema() !== 0) {
+                $this->error('La migración de ispwatch_dev falló. No se copió ni se borró nada.');
+                return 1;
+            }
         }
 
         // 2. Discover & sort tables
@@ -127,6 +133,28 @@ class SyncDevFromPublic extends Command
     // ──────────────────────────────────────────────────────────────────
     // Helpers
     // ──────────────────────────────────────────────────────────────────
+
+    /**
+     * Pone al día la estructura de `ispwatch_dev` y de NADA MÁS.
+     *
+     * Antes llamaba a `migrate:both`, que aplicaba en producción cualquier
+     * migración pendiente de la rama local (KAN-129). El esquema se fija a mano
+     * por si `DB_SCHEMA` fuera otro, y se restaura al terminar.
+     */
+    private function migrateDevSchema(): int
+    {
+        $original = config('database.connections.pgsql.schema');
+
+        try {
+            config(['database.connections.pgsql.schema' => 'ispwatch_dev']);
+            DB::purge('pgsql');
+
+            return $this->call('migrate', ['--force' => true]);
+        } finally {
+            config(['database.connections.pgsql.schema' => $original]);
+            DB::purge('pgsql');
+        }
+    }
 
     private function getPublicTables(): array
     {

@@ -142,13 +142,13 @@ class ProductionDatabaseGuard
     }
 
     /**
-     * ¿La conexión YA RESUELTA escribe en producción?
+     * ¿La conexión llega a la base administrada, sea cual sea su esquema?
      *
-     * Se mira `config('database.connections.pgsql')` y nunca `env()`: la
-     * configuración resuelta es la que manda, y confiar en `env()` es
-     * exactamente lo que engañó en agosto.
+     * Es lo que debe preguntar un comando que CAMBIA de esquema por su cuenta:
+     * `pointsAtProduction()` mira el esquema con el que arrancó, y `migrate:both`
+     * arranca en `ispwatch_dev` y salta a `public` a mitad de camino.
      */
-    public static function pointsAtProduction(array $connection): bool
+    public static function isManagedConnection(array $connection): bool
     {
         if (($connection['driver'] ?? null) !== 'pgsql') {
             return false;
@@ -161,7 +161,19 @@ class ProductionDatabaseGuard
             $host = parse_url((string) $connection['url'], PHP_URL_HOST) ?: $host;
         }
 
-        if (! self::isManagedHost($host)) {
+        return self::isManagedHost($host);
+    }
+
+    /**
+     * ¿La conexión YA RESUELTA escribe en producción?
+     *
+     * Se mira `config('database.connections.pgsql')` y nunca `env()`: la
+     * configuración resuelta es la que manda, y confiar en `env()` es
+     * exactamente lo que engañó en agosto.
+     */
+    public static function pointsAtProduction(array $connection): bool
+    {
+        if (! self::isManagedConnection($connection)) {
             return false;
         }
 
