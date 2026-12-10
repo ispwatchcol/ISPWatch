@@ -3463,6 +3463,15 @@ del `deploy.template.yaml` anterior (C-1) y un token de API que estuvo en `.clau
 ([`RUNBOOK_ROTACION_SECRETOS.md`](RUNBOOK_ROTACION_SECRETOS.md)). Añadir un escáner (gitleaks) al CI
 y valorar si el repositorio tiene que ser público.
 
+### 📋 P-161 · Confirmar que el componente web instala sin dependencias de desarrollo
+
+Worker, planificador y job `migrate` declaran `composer install --no-dev`; el servicio web no declara
+`build_command` y usa el del buildpack. Uno propio puede reemplazarlo y dejar el panel sin
+`vite build`.
+
+**Recomendación.** Confirmar en el log de build del componente web que composer corre con `--no-dev`;
+si no, añadir el `build_command` incluyendo el build de Vite.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3664,6 +3673,7 @@ y valorar si el repositorio tiene que ser público.
 | **P-158** | El código no sigue ningún formateador: Pint está en `require-dev` pero sin `pint.json` ni paso en el CI | Diffs de formato mezclados con cambios reales; la guía de Pint de Boost se tuvo que excluir | 🟢 Baja | 📋 Pendiente · decisión de equipo; si se adopta, un PR solo de formato + `pint --test` en CI |
 | **P-159** | `main` sin reglas de protección: admite push directo y merges con el CI en rojo | Un descuido despliega y migra producción | 🟡 Media | 📋 Pendiente · GitHub → Settings → Rules (no es código) |
 | **P-160** | Secretos en el historial de un repositorio público | Lo filtrado sigue sirviendo hasta que se revoque | 🔴 Alta | 📋 Pendiente · rotar y revocar; escáner en el CI |
+| **P-161** | Sin confirmar que el componente web instala con `--no-dev` | Podría llevar paquetes de desarrollo a producción | 🟢 Baja | 📋 Pendiente · mirar el log de build; si no, `build_command` con el build de Vite |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
 | **P-48** | Los eventos `charge_created` del historial guardan `invoice_number`, columna que no existe: la de `invoices` se llama `number` | El historial del ticket registra el cargo sin su número; el `invoice_id` sí queda | 🟡 Baja | 📋 Pendiente · detectado en el PR C, no corregido ahí por estar fuera de alcance |

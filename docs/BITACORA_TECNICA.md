@@ -12981,8 +12981,8 @@ reescribe el historial: lo filtrado se revoca (P-160).
 
 ### Boost
 
-`browser_logs_watcher` queda apagado: inyecta un script en las páginas locales. El servicio web de
-`.do/deploy.template.yaml` declara ahora `composer install --no-dev`, como los demás componentes;
-antes dependía del valor por defecto del buildpack.
+`browser_logs_watcher` queda apagado: inyecta un script en las páginas locales. Al servicio web no se
+le añade un `build_command`: podría reemplazar el build del buildpack y dejar el panel sin
+`vite build` (P-161).
 
 **Pruebas.** `SuperadminFlagTest`, `SchemaCommandsStayInDevTest` y `BillingActionLogEndpointTest`.
