@@ -17,6 +17,34 @@ y explicada en el [manual del desarrollador](docs/MANUAL_DESARROLLADOR.md).
 
 ---
 
+## [1.10.0] — 2026-12-10
+
+Conectar un router con ISPWatch es copiar y pegar, y la ficha del router dice si ya está
+conectado. Detalle en la bitácora técnica, sección 154.
+
+### Añadido
+
+- **Tarjeta «Conexión con el central» en Editar router.** Muestra el túnel entre ISPWatch y el
+  router y dice en palabras si está conectado, con qué IP y desde cuándo. Lo comprueba sola al
+  abrir la ficha.
+- **Pasos para el script**: copiar, pegar en la terminal del router y comprobar, con un botón
+  para cada cosa.
+- **Al crear un router, el sistema te lleva a su ficha** para conectarlo en el acto.
+
+### Cambiado
+
+- **Nuevo router y Editar router, por secciones**: datos del equipo, acceso, red de clientes,
+  control de clientes, facturación y notas. Los botones de guardar quedan siempre a la vista.
+- **El script deja entrar al central por SSH y API aunque esos servicios estén limitados a tus
+  redes**: agrega la red del túnel sin quitar las tuyas.
+- **El script respeta los puertos SSH y API de la ficha**; antes los devolvía a 22 y 8728.
+
+### Corregido
+
+- **Editar router ya no abre como si el router fuera nuevo** cuando ya tiene el script.
+- **«Comprobar conexión» ya no borra lo que estabas escribiendo** en el formulario.
+- **Generar el script y guardar ya no deja al router sin usuario de gestión.**
+
 ## [1.9.0] — 2026-12-09
 
 Registrar un pago ya no se queda esperando al router. Detalle en la bitácora técnica, sección 153.
