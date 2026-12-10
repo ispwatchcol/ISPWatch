@@ -51,7 +51,13 @@
 
         <!-- Main Content -->
         <main class="flex-1 md:ml-64 pt-16 md:pt-0 transition-all duration-300">
-            <router-view />
+            <!-- Entre dos tickets (/support/5 → /support/7) la ruta es la misma y
+                 Vue reutiliza la página: cambiaba la dirección y se seguía viendo
+                 el ticket anterior. Las rutas con `meta.remountOnChange` se
+                 montan de nuevo; las demás, como siempre. -->
+            <router-view v-slot="{ Component, route }">
+                <component :is="Component" v-if="Component" :key="route.meta.remountOnChange ? route.path : undefined" />
+            </router-view>
         </main>
 
         <!-- WhatsApp Floating Button -->

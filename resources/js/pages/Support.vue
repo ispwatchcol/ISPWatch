@@ -78,8 +78,8 @@
         </div>
 
         <!-- Buscador y filtros -->
-        <div class="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-6">
-            <div class="relative col-span-2">
+        <div class="mb-4 grid grid-cols-2 gap-2 lg:grid-cols-[minmax(0,1.5fr)_repeat(4,minmax(0,1fr))_minmax(0,1.15fr)]">
+            <div class="relative col-span-2 lg:col-span-1">
                 <input
                     v-model="searchQuery"
                     type="text"
@@ -119,6 +119,12 @@
                 </option>
             </select>
 
+            <select v-if="!vistaArchivados" v-model="filters.modality" class="filtro" data-testid="filter-modality">
+                <option value="all">Tipo: todos</option>
+                <option value="individual">Individuales</option>
+                <option value="masivo">Masivos</option>
+            </select>
+
             <select v-if="!vistaArchivados" v-model="orden" class="filtro" title="Orden">
                 <option value="urgency">Urgentes primero</option>
                 <option value="recent">Recientes primero</option>
@@ -155,9 +161,8 @@
                             </tr>
                         </thead>
                         <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
+                            <template v-for="ticket in tickets" :key="ticket.id">
                             <tr
-                                v-for="ticket in tickets"
-                                :key="ticket.id"
                                 @click="abrir(ticket)"
                                 class="cursor-pointer hover:bg-blue-50/60 dark:hover:bg-gray-700 transition"
                                 :data-testid="`ticket-row-${ticket.id}`"
@@ -170,6 +175,34 @@
                                         class="ml-2 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold uppercase text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
                                         Sin cobro
                                     </span>
+                                    <!-- KAN-129 R2b · El masivo, y un vistazo a sus
+                                         asociados sin salir de la cola. -->
+                                    <button
+                                        v-if="ticket.modality === 'masivo'"
+                                        type="button"
+                                        :class="massIncidentBadgeClass"
+                                        class="ml-2"
+                                        :title="ticket.children_count ? 'Ver los tickets asociados' : 'Incidente masivo, sin tickets asociados'"
+                                        :aria-expanded="expandido === ticket.id"
+                                        :data-testid="`incident-toggle-${ticket.id}`"
+                                        @click.stop="alternarAsociados(ticket)"
+                                    >
+                                        Masivo<template v-if="ticket.children_count"> · {{ ticket.children_count }}</template>
+                                        <v-icon
+                                            v-if="ticket.children_count"
+                                            name="md-keyboardarrowdown"
+                                            class="h-3 w-3 transition-transform"
+                                            :class="{ 'rotate-180': expandido === ticket.id }"
+                                        />
+                                    </button>
+                                    <router-link
+                                        v-if="ticket.parent_ticket_id"
+                                        :to="`/support/${ticket.parent_ticket_id}`"
+                                        :class="massIncidentBadgeClass"
+                                        class="ml-2 hover:underline"
+                                        title="Parte de un incidente masivo"
+                                        @click.stop
+                                    >Masivo #{{ ticket.parent_ticket_id }}</router-link>
                                     <p v-if="ticket.customer_address" class="mt-0.5 max-w-xs truncate text-xs text-gray-500 dark:text-gray-400">
                                         <v-icon name="md-locationon" class="inline h-3 w-3" /> {{ ticket.customer_address }}
                                     </p>
@@ -206,6 +239,23 @@
                                     </button>
                                 </td>
                             </tr>
+                            <tr v-if="expandido === ticket.id" :data-testid="`incident-children-${ticket.id}`">
+                                <td colspan="8" class="bg-purple-50/50 px-4 py-3 dark:bg-purple-900/10">
+                                    <p v-if="cargandoAsociados" class="text-sm text-gray-500 dark:text-gray-400">Cargando asociados…</p>
+                                    <ul v-else class="grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
+                                        <li v-for="hijo in asociados" :key="hijo.id">
+                                            <router-link
+                                                :to="`/support/${hijo.id}`"
+                                                class="flex items-center gap-2 rounded-lg px-2 py-1 text-sm text-gray-800 hover:bg-white dark:text-gray-100 dark:hover:bg-gray-700"
+                                            >
+                                                <span class="min-w-0 flex-1 truncate">#{{ hijo.id }} · {{ hijo.customer || hijo.subject }}</span>
+                                                <span :class="groupBadgeClass(hijo.status_group)">{{ hijo.status_label }}</span>
+                                            </router-link>
+                                        </li>
+                                    </ul>
+                                </td>
+                            </tr>
+                            </template>
                         </tbody>
                     </table>
                 </div>
@@ -223,6 +273,9 @@
                                     {{ ticket.subject }}
                                     <span v-if="ticket.priority === 'urgent' || ticket.priority === 'high'" :class="priorityBadgeClass(ticket.priority)" class="ml-1">
                                         {{ ticket.priority_label }}
+                                    </span>
+                                    <span v-if="ticket.modality === 'masivo'" :class="massIncidentBadgeClass" class="ml-1">
+                                        Masivo<template v-if="ticket.children_count"> · {{ ticket.children_count }}</template>
                                     </span>
                                 </h3>
                                 <p class="mt-0.5 text-xs text-gray-600 dark:text-gray-300">{{ nombreCliente(ticket) }}</p>
@@ -461,7 +514,7 @@ import NotificationToast from '../components/NotificationToast.vue'
 import TicketSubjectsManager from '../components/TicketSubjectsManager.vue'
 import {
     groupBadgeClass, groupDotClass, priorityBadgeClass,
-    ageInfo, ageClass, telUrl, whatsappUrl,
+    ageInfo, ageClass, telUrl, whatsappUrl, massIncidentBadgeClass,
 } from '@/utils/ticketStyles'
 
 const { can } = usePermissions()
@@ -519,13 +572,15 @@ const filters = ref({
     subject: 'all',
     priority: 'all',
     staff: 'all',
+    modality: 'all',
 })
 
 const hayFiltros = computed(() =>
     !!searchQuery.value.trim()
     || filters.value.subject !== 'all'
     || filters.value.priority !== 'all'
-    || filters.value.staff !== 'all',
+    || filters.value.staff !== 'all'
+    || filters.value.modality !== 'all',
 )
 
 // Respuestas viejas que llegan tarde no pisan a la nueva.
@@ -541,11 +596,13 @@ const cargarTablero = async () => {
     if (filters.value.subject !== 'all') params.subject_id = filters.value.subject
     if (filters.value.priority !== 'all') params.priority = filters.value.priority
     if (filters.value.staff !== 'all') params.staff_id = filters.value.staff
+    if (filters.value.modality !== 'all') params.modality = filters.value.modality
 
     try {
         const { data } = await api.support.getBoard(params)
         if (mia !== peticion) return
         tickets.value = data.data ?? []
+        expandido.value = null
         contadores.value = data.counts ?? {}
         pagina.value = data.current_page ?? 1
         ultimaPagina.value = data.last_page ?? 1
@@ -574,7 +631,38 @@ const irAPagina = (n) => {
 
 const abrir = (ticket) => router.push(`/support/${ticket.id}`)
 
+// ── Asociados de un incidente masivo, sin salir de la cola (KAN-129 R2b) ──
+
+const expandido = ref(null)
+const asociados = ref([])
+const cargandoAsociados = ref(false)
+
+const alternarAsociados = async (ticket) => {
+    // Sin asociados no hay nada que desplegar: la etiqueta abre el incidente.
+    if (!ticket.children_count) return abrir(ticket)
+    if (expandido.value === ticket.id) {
+        expandido.value = null
+        return
+    }
+
+    expandido.value = ticket.id
+    asociados.value = []
+    cargandoAsociados.value = true
+    try {
+        const { data } = await api.support.getLinks(ticket.id)
+        if (expandido.value === ticket.id) asociados.value = data.incident_children ?? []
+    } catch {
+        if (expandido.value === ticket.id) expandido.value = null
+        toast.value?.error('Error', 'No se pudieron cargar los tickets asociados.')
+    } finally {
+        cargandoAsociados.value = false
+    }
+}
+
 const nombreCliente = (t) => {
+    // Un masivo no tiene cliente: lo que lo identifica es qué se cayó.
+    if (t.modality === 'masivo') return t.sectorial?.name || 'Incidente masivo'
+
     const n = `${t.user?.user_name ?? ''} ${t.user?.user_lastname ?? ''}`.trim()
     return n || 'Cliente eliminado'
 }
@@ -632,7 +720,9 @@ const {
 
 const formatDate = (date) => {
     if (!date) return '—'
+    // En hora de Bogotá (F1-20), no en la del navegador.
     return new Date(date).toLocaleDateString('es-CO', {
+        timeZone: 'America/Bogota',
         year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     })
 }

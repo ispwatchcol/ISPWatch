@@ -126,7 +126,8 @@ const priorityBadge = (p) => ({
 
 const formatDate = (d) => {
   if (!d) return ''
-  return new Date(d).toLocaleDateString('es-CO', { day: '2-digit', month: 'short', year: 'numeric' })
+  // En hora de Bogotá (F1-20), no en la del navegador.
+  return new Date(d).toLocaleDateString('es-CO', { timeZone: 'America/Bogota', day: '2-digit', month: 'short', year: 'numeric' })
 }
 
 onMounted(() => {

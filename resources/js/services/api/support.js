@@ -107,18 +107,23 @@ export default {
     },
 
     // `vinculo` lleva `duplicate_of_id` o `parent_ticket_id` cuando el destino
-    // lo exige (PR #6): el servidor lo dice en `requires_link` de cada destino.
+    // lo exige (KAN-129 R2b): el servidor lo dice en `requires_link` de cada destino.
     updateStatus(ticketId, status, reason = null, vinculo = {}) {
         return apiClient.patch(`/support/${ticketId}/status`, { status, ...(reason ? { reason } : {}), ...vinculo })
     },
 
-    // PR #6 · Prevención de duplicados (§ 16): abiertos del cliente e
+    // KAN-129 R2b · Prevención de duplicados (§ 16): abiertos del cliente e
     // incidentes masivos activos sobre su infraestructura.
     openFor(params = {}) {
         return apiClient.get('/support/open-for', { params })
     },
 
-    // PR #6 · Incidente padre, duplicados, asociados y reincidencia.
+    // KAN-129 R2b · Elementos de red del ISP, para radicar un incidente masivo.
+    getNetworkElements() {
+        return apiClient.get('/support/network-elements')
+    },
+
+    // KAN-129 R2b · Incidente padre, duplicados, asociados, reincidencia y afectación.
     getLinks(ticketId) {
         return apiClient.get(`/support/${ticketId}/links`)
     },
