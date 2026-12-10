@@ -12,6 +12,7 @@ use App\Models\TicketSubject;
 use App\Models\User;
 use App\Services\BillingService;
 use App\Services\TicketChargeInstallments;
+use App\Services\TicketIncidentService;
 use App\Models\CustomerInstallation;
 use App\Support\TicketCatalogs;
 use App\Models\TicketMeasurement;
@@ -41,8 +42,10 @@ class SupportTicketController extends Controller
         'category' => ['category_id', TicketCatalogs::CATEGORY],
     ];
 
-    public function __construct(private readonly TicketCatalogs $catalogs)
-    {
+    public function __construct(
+        private readonly TicketCatalogs $catalogs,
+        private readonly TicketIncidentService $incidentes,
+    ) {
     }
 
     /**
@@ -350,13 +353,29 @@ class SupportTicketController extends Controller
             // «Media» y la columna de la lista no decía nada. Marcar otra que no
             // sea Media exige `ticket_set_priority`, igual que cambiarla después.
             'priority' => ['nullable', $this->reglaDe(TicketCatalogs::PRIORITY)],
+            // KAN-129 R2b · § 6: el operador sólo elige «Individual» o «Masivo».
+            // Un masivo es el INCIDENTE PADRE: no tiene cliente —los clientes
+            // llegan como tickets asociados— y sí tiene el elemento de red
+            // afectado, que es justo lo que lo hace masivo.
+            'modality' => ['nullable', Rule::in(SupportTicket::MODALITIES)],
             // P-121 · Cliente, técnico y sectorial tienen que ser del ISP en el
             // que el ticket se va a guardar. Un `exists` a secas aceptaba el id
             // de otro operador. `$tenantDelTicket` es el MISMO valor que se
             // escribe en `tenant_id` más abajo, con su respaldo incluido.
-            'user_id' => ['bail', 'required', 'integer', $this->existeEnTenant('users', $tenantDelTicket)],
+            'user_id' => ['bail', 'required_unless:modality,' . SupportTicket::MODALITY_MASIVO,
+                'prohibited_if:modality,' . SupportTicket::MODALITY_MASIVO,
+                'nullable', 'integer', $this->existeEnTenant('users', $tenantDelTicket)],
             'staff_id' => ['bail', 'nullable', 'integer', $this->existeEnTenant('users', $tenantDelTicket)],
-            'sectorial_id' => ['bail', 'nullable', 'integer', $this->existeEnTenant('sectorial', $tenantDelTicket)],
+            'sectorial_id' => ['bail', 'required_if:modality,' . SupportTicket::MODALITY_MASIVO,
+                'nullable', 'integer', $this->existeEnTenant('sectorial', $tenantDelTicket)],
+            // F1-16 · § 16: cuántos servicios dejó sin servicio la falla y si la
+            // cifra es estimada o confirmada. Sólo existe en el masivo: en un
+            // ticket individual el afectado es su propio cliente.
+            'affected_services' => ['nullable', 'integer', 'min:0', 'max:1000000',
+                'prohibited_unless:modality,' . SupportTicket::MODALITY_MASIVO],
+            'affected_services_basis' => ['nullable', 'required_with:affected_services',
+                'prohibited_unless:modality,' . SupportTicket::MODALITY_MASIVO,
+                Rule::in(SupportTicket::AFFECTED_BASES)],
             'attachments.*' => 'nullable|file|max:10240|mimes:jpg,jpeg,png,pdf,doc,docx,txt',
             // PR #2: el diagnóstico se puede capturar ya desde el alta, aunque lo
             // habitual sea rellenarlo después de la visita.
@@ -387,9 +406,14 @@ class SupportTicketController extends Controller
                 // el código en el ámbito del tenant, y `fill()` recorre el array
                 // en orden. Ver `SupportTicket::tenantParaResolver()`.
                 'tenant_id' => $tenantDelTicket,
-                'user_id' => $data['user_id'],
+                'user_id' => $data['user_id'] ?? null,
+                'modality' => $data['modality'] ?? SupportTicket::MODALITY_INDIVIDUAL,
                 'staff_id' => $data['staff_id'] ?? null,
                 'sectorial_id' => $data['sectorial_id'] ?? null,
+                'affected_services' => $data['affected_services'] ?? null,
+                // Sin cifra no hay naturaleza: el CHECK de PostgreSQL las exige juntas.
+                'affected_services_basis' => isset($data['affected_services'])
+                    ? $data['affected_services_basis'] : null,
                 'subject' => $data['subject'],
                 'subject_id' => $data['subject_id'] ?? null,
                 'description' => $data['description'] ?? null,
@@ -516,6 +540,11 @@ class SupportTicketController extends Controller
             'attachments.*' => 'nullable|file|max:10240|mimes:jpg,jpeg,png,pdf,doc,docx,txt',
             'no_charge' => 'sometimes|boolean',
             'no_charge_reason' => 'sometimes|nullable|string|max:255',
+            // F1-16: la cifra de servicios afectados de un masivo se corrige
+            // durante el incidente (de estimada a confirmada). Que el ticket sea
+            // masivo y que cifra y naturaleza vayan juntas se comprueba abajo.
+            'affected_services' => 'sometimes|nullable|integer|min:0|max:1000000',
+            'affected_services_basis' => ['sometimes', 'nullable', Rule::in(SupportTicket::AFFECTED_BASES)],
             // PR #2. El tenant sale del ticket y no del usuario: `findOrFail` ya
             // pasó por el scope global de BelongsToTenant, así que el ticket es
             // forzosamente del ISP de quien pide, y usar su tenant deja el
@@ -543,6 +572,23 @@ class SupportTicketController extends Controller
                 'errors'  => ['subject' => ['El asunto es requerido.']],
             ], 422);
         }
+
+        // El elemento de red es lo que HACE masivo a un incidente: se cambia por
+        // otro, pero no se deja vacío.
+        if ($ticket->esMasivo() && array_key_exists('sectorial_id', $data) && $data['sectorial_id'] === null) {
+            return response()->json([
+                'message' => 'Error de validación.',
+                'errors'  => ['sectorial_id' => ['Un incidente masivo necesita el elemento de red afectado.']],
+            ], 422);
+        }
+
+        if ($error = $this->errorDeAfectacion($ticket, $data)) {
+            return response()->json([
+                'message' => 'Error de validación.',
+                'errors'  => $error,
+            ], 422);
+        }
+        $data = $this->normalizarAfectacion($ticket, $data);
 
         // Elegir asunto del catálogo cuenta como editar el asunto (`ticket_edit`):
         // `permisoQueFalta()` compara `subject_id` contra el ticket más abajo.
@@ -716,7 +762,74 @@ class SupportTicketController extends Controller
         // y lo que lo hace revisable es que el cambio queda en el historial.
         'no_charge'        => Permissions::TICKET_EDIT,
         'no_charge_reason' => Permissions::TICKET_EDIT,
+        // F1-16: la cifra del masivo es contenido del incidente, como el
+        // elemento afectado; el cambio queda en el historial.
+        'affected_services'       => Permissions::TICKET_EDIT,
+        'affected_services_basis' => Permissions::TICKET_EDIT,
     ];
+
+    /**
+     * F1-16 · Errores de la cifra de servicios afectados en un `PUT`, o `null`.
+     *
+     * Sólo un masivo la lleva, y cifra y naturaleza («estimado» /
+     * «confirmado») van juntas: se mira el resultado de aplicar la petición
+     * sobre el ticket, porque la pantalla puede mandar sólo uno de los dos.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, array<int, string>>|null
+     */
+    private function errorDeAfectacion(SupportTicket $ticket, array $data): ?array
+    {
+        $tocaCifra = array_key_exists('affected_services', $data);
+        $tocaBase  = array_key_exists('affected_services_basis', $data);
+
+        if (! $tocaCifra && ! $tocaBase) {
+            return null;
+        }
+
+        if (! $ticket->esMasivo()) {
+            $hayValor = ($data['affected_services'] ?? null) !== null
+                || ($data['affected_services_basis'] ?? null) !== null;
+
+            // Reenviar el formulario con los dos campos vacíos no es un error.
+            return $hayValor
+                ? ['affected_services' => ['Sólo un incidente masivo registra servicios afectados.']]
+                : null;
+        }
+
+        $cifra = $tocaCifra ? $data['affected_services'] : $ticket->affected_services;
+        $base  = $tocaBase ? $data['affected_services_basis'] : $ticket->affected_services_basis;
+
+        if ($cifra !== null && $base === null) {
+            return ['affected_services_basis' => ['Indica si la cifra es estimada o confirmada.']];
+        }
+
+        return null;
+    }
+
+    /**
+     * Sin cifra no hay naturaleza: borrar la cantidad borra también si era
+     * estimada o confirmada (el CHECK de PostgreSQL las exige juntas). Y en un
+     * ticket individual los dos campos se descartan, para que un formulario
+     * reenviado con ellos vacíos no cuente como cambio.
+     *
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    private function normalizarAfectacion(SupportTicket $ticket, array $data): array
+    {
+        if (! $ticket->esMasivo()) {
+            unset($data['affected_services'], $data['affected_services_basis']);
+
+            return $data;
+        }
+
+        if (array_key_exists('affected_services', $data) && $data['affected_services'] === null) {
+            $data['affected_services_basis'] = null;
+        }
+
+        return $data;
+    }
 
     /**
      * Primer permiso que le falta a quien hace la petición, o `null` si los
@@ -989,7 +1102,10 @@ class SupportTicketController extends Controller
             if (!$message->is_internal) {
                 try {
                     $ticket->load('user', 'staff');
-                    Mail::to($ticket->user->email)->send(new SendTicketNotification($ticket, 'message'));
+                    // Un incidente masivo no tiene cliente a quien avisar.
+                    if ($ticket->user?->email) {
+                        Mail::to($ticket->user->email)->send(new SendTicketNotification($ticket, 'message'));
+                    }
                     if ($ticket->staff) {
                         Mail::to($ticket->staff->email)->send(new SendTicketNotification($ticket, 'message'));
                     }
@@ -1069,6 +1185,12 @@ class SupportTicketController extends Controller
                 continue;
             }
 
+            // KAN-129 R2b · Un masivo no puede ser duplicado ni asociarse a
+            // otro incidente: ofrecerlo terminaría siempre en 422.
+            if ($ticket->esMasivo() && isset(TicketWorkflow::VINCULO_REQUERIDO[$code])) {
+                continue;
+            }
+
             $destinos[] = [
                 'code'    => $code,
                 'label'   => $this->etiquetaDe($code, $modo),
@@ -1076,6 +1198,10 @@ class SupportTicketController extends Controller
                 // principal y las esperas y desvíos, en «Más acciones».
                 'group'   => TicketWorkflow::grupoDe($code),
                 'primary' => $code === $siguiente,
+                // KAN-129 R2b · Qué vínculo exige este destino (`duplicate_of_id`,
+                // `parent_ticket_id`) o `null`. La pantalla pide el ticket
+                // objetivo sólo cuando el servidor dice que hace falta.
+                'requires_link' => TicketWorkflow::VINCULO_REQUERIDO[$code] ?? null,
             ];
         }
 
@@ -1241,6 +1367,11 @@ class SupportTicketController extends Controller
             // «asignado» a «en intervención» no necesita justificarse. Si llega,
             // se guarda.
             'reason' => 'nullable|string|max:500',
+            // KAN-129 R2b · El vínculo viaja CON la transición: «duplicado» exige de
+            // cuál, y «asociado a incidente masivo» exige a cuál. Ver
+            // `TicketWorkflow::VINCULO_REQUERIDO`.
+            'duplicate_of_id'  => 'nullable|integer',
+            'parent_ticket_id' => 'nullable|integer',
         ]);
 
         $destino = $data['status'];
@@ -1279,13 +1410,166 @@ class SupportTicketController extends Controller
             return $respuesta;
         }
 
-        $anterior = $this->transicionar($ticket, $destino, $data['reason'] ?? null);
+        // KAN-129 R2b · Sin vínculo no hay transición: un duplicado que no dice
+        // de cuál es exactamente el hueco que dejó el PR #4.
+        $vinculo = TicketWorkflow::VINCULO_REQUERIDO[$destino] ?? null;
+
+        if ($vinculo !== null && empty($data[$vinculo])) {
+            throw ValidationException::withMessages([
+                $vinculo => $vinculo === 'duplicate_of_id'
+                    ? 'Indica de qué ticket es duplicado.'
+                    : 'Indica a qué incidente masivo se asocia.',
+            ]);
+        }
+
+        [$anterior, $arrastrados] = DB::transaction(function () use ($ticket, $destino, $data, $vinculo) {
+            $objetivo = $vinculo !== null
+                ? $this->objetivoDelVinculo($ticket, $vinculo, (int) $data[$vinculo])
+                : null;
+
+            // Un asociado que vuelve a trabajarse es uno que NO era la misma
+            // falla: se suelta del incidente. Si conservara el vínculo, seguiría
+            // contando como llamada de esa caída y fuera de los tiempos.
+            $soltado = TicketWorkflow::sueltaElIncidente($ticket->status, $destino)
+                ? $ticket->parent_ticket_id
+                : null;
+
+            if ($soltado !== null) {
+                $ticket->parent_ticket_id = null;
+            }
+
+            if ($objetivo !== null) {
+                // Se escribe antes que el estado para que el `save()` de la
+                // transición los guarde juntos.
+                $ticket->{$vinculo} = $objetivo->id;
+            }
+
+            // El correo, fuera de la transacción: si la base revierte, el
+            // cliente no debe haber recibido el aviso de un cambio que no fue.
+            $anterior = $this->transicionar($ticket, $destino, $data['reason'] ?? null, notificar: false);
+
+            if ($soltado !== null) {
+                SupportTicketHistory::registrar(
+                    $ticket,
+                    SupportTicketHistory::INCIDENT_UNLINKED,
+                    field: 'parent_ticket_id',
+                    oldValue: (string) $soltado,
+                    metadata: ['ticket_id' => $soltado],
+                );
+            }
+
+            if ($objetivo !== null) {
+                SupportTicketHistory::registrar(
+                    $ticket,
+                    $vinculo === 'duplicate_of_id'
+                        ? SupportTicketHistory::DUPLICATE_LINKED
+                        : SupportTicketHistory::INCIDENT_LINKED,
+                    field: $vinculo,
+                    newValue: (string) $objetivo->id,
+                    metadata: ['ticket_id' => $objetivo->id, 'subject' => $objetivo->subject],
+                );
+            }
+
+            return [$anterior, $this->arrastrarAsociados($ticket, $destino)];
+        });
+
+        $this->notificarCambioDeEstado($ticket);
 
         return response()->json([
-            'message'         => 'Estado actualizado correctamente. ✅',
+            'message'         => 'Estado actualizado correctamente. ✅' . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
+            'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
+    }
+
+    /**
+     * El ticket al que se vincula (original o incidente), ya validado y
+     * BLOQUEADO hasta que termine la transacción. Se llama dentro de una.
+     *
+     * EL ISP ES EL DEL TICKET, no el de quien pide: un superadministrador no
+     * tiene scope de tenant, y sin este `where` podría colgar el ticket de un
+     * operador del incidente de otro. Un ticket de otro ISP «no existe».
+     *
+     * EL BLOQUEO existe por dos carreras: asociar a un incidente mientras
+     * alguien lo cierra (el asociado quedaría colgado de algo ya cerrado, sin
+     * nadie que lo arrastre) y marcar A duplicado de B a la vez que B de A. Van
+     * los dos en orden de id para no bloquearse entre sí.
+     */
+    private function objetivoDelVinculo(SupportTicket $ticket, string $vinculo, int $idObjetivo): SupportTicket
+    {
+        $objetivo = SupportTicket::query()
+            ->where('tenant_id', $ticket->tenant_id)
+            ->whereIn('id', [$ticket->id, $idObjetivo])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->firstWhere('id', $idObjetivo);
+
+        $error = $vinculo === 'duplicate_of_id'
+            ? $this->incidentes->motivoParaNoDuplicar($ticket, $objetivo)
+            : $this->incidentes->motivoParaNoAsociar($ticket, $objetivo);
+
+        if ($error !== null) {
+            throw ValidationException::withMessages([$vinculo => $error]);
+        }
+
+        return $objetivo;
+    }
+
+    /** Lo que se añade al mensaje cuando el incidente arrastró a alguien. */
+    private function textoDeArrastre(int $arrastrados): string
+    {
+        return $arrastrados ? " También se restablecieron {$arrastrados} ticket(s) asociados." : '';
+    }
+
+    /**
+     * El incidente masivo volvió: sus tickets asociados vuelven con él.
+     *
+     * Es lo que el PR #4 dejó escrito en la matriz («se resuelve cuando se
+     * resuelve el padre»). Sólo arrastra a los que SIGUEN en
+     * `asociado_incidente_masivo`: uno que ya se sacó del incidente —porque
+     * resultó ser otra falla— sigue su propio camino.
+     *
+     * Vale para cualquier forma de terminar el incidente —restablecerlo,
+     * proponer su cierre o cerrarlo, también por excepción—: en el modo simple
+     * no se pasa por «servicio restablecido». Ver
+     * `TicketWorkflow::RESTABLECE_ASOCIADOS`.
+     *
+     * Restablece, NO cierra. Cerrar cada ticket sigue exigiendo su propio
+     * expediente (§ 15): que el nodo volviera no confirma la causa de cada
+     * cliente ni sustituye su prueba final.
+     *
+     * Sin correo al cliente, a propósito: el envío es síncrono y un incidente
+     * con cientos de asociados dejaría colgada la petición. Ver MEJORAS P-151.
+     *
+     * @return int cuántos se restablecieron
+     */
+    private function arrastrarAsociados(SupportTicket $incidente, string $destino): int
+    {
+        if (! $incidente->esMasivo() || ! in_array($destino, TicketWorkflow::RESTABLECE_ASOCIADOS, true)) {
+            return 0;
+        }
+
+        $idAsociado = $this->catalogs->id(TicketCatalogs::STATUS, TicketWorkflow::ASOCIADO_INCIDENTE_MASIVO);
+
+        if (! $idAsociado) {
+            return 0;
+        }
+
+        $hijos = $incidente->incidentChildren()->where('status_id', $idAsociado)->get();
+
+        foreach ($hijos as $hijo) {
+            $this->transicionar($hijo, TicketWorkflow::SERVICIO_RESTABLECIDO, notificar: false);
+
+            SupportTicketHistory::registrar(
+                $hijo,
+                SupportTicketHistory::RESTORED_BY_INCIDENT,
+                metadata: ['incident_id' => $incidente->id, 'subject' => $incidente->subject],
+            );
+        }
+
+        return $hijos->count();
     }
 
     /**
@@ -1341,7 +1625,7 @@ class SupportTicketController extends Controller
         $destino  = TicketWorkflow::ESTADO_TRAS_PROPUESTA;
         $anterior = $ticket->status;
 
-        DB::transaction(function () use ($ticket, $destino, $data, $anterior) {
+        $arrastrados = DB::transaction(function () use ($ticket, $destino, $data, $anterior) {
             // El ticket puede estar YA en observación: entonces la propuesta no
             // mueve el estado, sólo deja el evento. Sin esta comprobación se
             // intentaría una transición de un estado a sí mismo.
@@ -1359,11 +1643,15 @@ class SupportTicketController extends Controller
                     'result'    => $ticket->result,
                 ], fn ($v) => $v !== null),
             );
+
+            return $this->arrastrarAsociados($ticket, $destino);
         });
 
         return response()->json([
-            'message'         => 'Cierre propuesto. El ticket queda a la espera de la revisión del supervisor. 📋',
+            'message'         => 'Cierre propuesto. El ticket queda a la espera de la revisión del supervisor. 📋'
+                . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
+            'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
     }
@@ -1467,7 +1755,7 @@ class SupportTicketController extends Controller
 
         $anterior = $ticket->status;
 
-        DB::transaction(function () use ($ticket, $data, $excepcion, $faltantes, $anterior) {
+        $arrastrados = DB::transaction(function () use ($ticket, $data, $excepcion, $faltantes, $anterior) {
             $this->transicionar($ticket, TicketWorkflow::CERRADO, null, notificar: false);
 
             SupportTicketHistory::registrar(
@@ -1484,16 +1772,19 @@ class SupportTicketController extends Controller
                     'result'          => $ticket->result,
                 ], fn ($v) => $v !== null && $v !== []),
             );
+
+            return $this->arrastrarAsociados($ticket, TicketWorkflow::CERRADO);
         });
 
         $this->notificarCambioDeEstado($ticket);
 
         return response()->json([
-            'message' => $excepcion
+            'message' => ($excepcion
                 ? 'Ticket cerrado por excepción. El motivo y el requisito incumplido quedan en el historial. ⚠️'
-                : 'Ticket cerrado. ✅',
+                : 'Ticket cerrado. ✅') . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
             'exception'       => $excepcion,
+            'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
     }
@@ -1538,7 +1829,15 @@ class SupportTicketController extends Controller
         $anterior  = $ticket->status;
         $cerradoEl = $ticket->closed_at?->toJSON();
 
-        DB::transaction(function () use ($ticket, $data, $anterior, $cerradoEl, $destino) {
+        // KAN-129 R2b · Reabrir un duplicado es decir que NO lo era: el vínculo se
+        // suelta, y de cuál se creía duplicado queda en el evento.
+        $eraDuplicadoDe = $anterior === TicketWorkflow::DUPLICADO ? $ticket->duplicate_of_id : null;
+
+        DB::transaction(function () use ($ticket, $data, $anterior, $cerradoEl, $destino, $eraDuplicadoDe) {
+            if ($eraDuplicadoDe !== null) {
+                $ticket->duplicate_of_id = null;
+            }
+
             // `closed_at` NO se limpia: el §19.5 pide que «los estados y
             // timestamps se conserven sin sobrescritura», y la fecha de aquel
             // cierre sigue siendo un hecho. `transicionar()` tampoco la toca
@@ -1553,6 +1852,7 @@ class SupportTicketController extends Controller
                     'from'      => $anterior,
                     'to'        => $destino,
                     'closed_at' => $cerradoEl,
+                    'duplicate_of' => $eraDuplicadoDe,
                 ], fn ($v) => $v !== null),
             );
         });
@@ -1850,6 +2150,16 @@ class SupportTicketController extends Controller
                 'message' => 'Este ticket está marcado sin cobro al cliente, así que no puede generar cargos. '
                     . 'Quita la marca en el ticket si finalmente hay que cobrarlo.',
                 'errors'  => ['no_charge' => ['El ticket está marcado sin cobro al cliente.']],
+            ], 422);
+        }
+
+        // Un incidente masivo no tiene cliente: sin esto saldría una factura sin
+        // titular. Se cobra en el ticket del cliente, no en el del nodo.
+        if ($ticket->user_id === null) {
+            return response()->json([
+                'message' => 'Este ticket no tiene cliente, así que no hay a quién cobrarle.'
+                    . ($ticket->esMasivo() ? ' Es un incidente masivo: genera el cargo en el ticket del cliente.' : ''),
+                'errors'  => ['user_id' => ['El ticket no tiene cliente.']],
             ], 422);
         }
 

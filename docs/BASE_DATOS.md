@@ -392,6 +392,7 @@ erDiagram
     users ||--o{ support_ticket : "user_id (cliente)"
     users ||--o{ support_ticket : "staff_id (asignado)"
     sectorial ||--o{ support_ticket : "sectorial_id"
+    support_ticket ||--o{ support_ticket : "parent_ticket_id / duplicate_of_id"
     support_ticket ||--o{ support_ticket_message : ""
     support_ticket ||--o{ support_ticket_attachment : ""
 
@@ -1106,6 +1107,46 @@ exige `ticket_edit` y escribe un evento `no_charge_changed` en `support_ticket_h
 Mismos nombres y misma forma que en `customer_installations` (§4.13) a propósito: es la
 misma decisión de negocio vista desde los dos módulos por los que entra una visita.
 
+#### Incidentes masivos y duplicados (KAN-129 R2b · 2026-12-10)
+
+Migración `2026_11_04_000001_add_incident_links_to_support_ticket`. Conserva la fecha con la que
+nació en `develop`: `ispwatch_dev` ya la tenía corrida y con otro nombre se repetiría.
+
+| Columna | Tipo | Regla | Para qué |
+|---|---|---|---|
+| `modality` | `varchar(20) NOT NULL` default `'individual'` | CHECK (pgsql) `individual`, `masivo` | Lo único que se **elige** al radicar. Un `masivo` es el incidente padre: sin `user_id` y con `sectorial_id` (el elemento afectado) |
+| `parent_ticket_id` | `bigint NULL` | **FK** → `support_ticket.id` **ON DELETE SET NULL**, índice | El masivo al que se asoció. Lo escribe la transición a `asociado_incidente_masivo` |
+| `duplicate_of_id` | `bigint NULL` | **FK** → `support_ticket.id` **ON DELETE SET NULL**, índice | El original. Lo escribe la transición a `duplicado` |
+
+CHECK `support_ticket_links_not_self_check` (pgsql): ningún vínculo apunta al propio ticket. Mismo
+cliente, mismo ISP, padre masivo y no terminal lo exige `TicketIncidentService`, no la base.
+
+**Cuándo se sueltan.** `duplicate_of_id`, al reabrir. `parent_ticket_id`, al sacar el ticket de
+`asociado_incidente_masivo` hacia trabajo, espera o duplicado («no era la misma falla»); si sale
+porque **volvió el servicio** o porque se cierra, se conserva. El id anterior queda en el historial.
+
+> **No es un adorno: mueve las métricas.** Un ticket con `parent_ticket_id` no cuenta como resuelto
+> ni en los tiempos (ARQUITECTURA § 15.10).
+
+#### Servicios afectados del incidente masivo (KAN-129 R2b · 2026-12-10)
+
+Migraciones `2026_11_07_000001_add_affected_services_to_support_ticket` y
+`2026_12_10_000001_tighten_affected_services_check_on_support_ticket`.
+
+| Columna | Tipo | Regla | Para qué |
+|---|---|---|---|
+| `affected_services` | `integer NULL` | `>= 0` | Cuántos servicios dejó sin servicio la falla, llamaran o no. **No** es el número de tickets asociados |
+| `affected_services_basis` | `varchar(20) NULL` | `estimado`, `confirmado` | De dónde sale la cifra |
+
+CHECK `support_ticket_affected_services_check` (pgsql): las dos nulas o las dos con valor, y sólo en
+un `masivo`. La versión de noviembre **no lo exigía**: con una de las dos en `NULL` la condición
+daba `NULL`, y PostgreSQL acepta un CHECK que no da falso. La de diciembre lo recrea y, antes,
+pone a `NULL` esas dos columnas donde no cuadren —ninguna otra— y anota cuántas filas tocó en el
+registro. En producción las columnas se crean en el mismo despliegue: no habrá filas que tocar.
+
+Los **minutos-cliente no se guardan**: se calculan al leer, para que corregir la cifra o reabrir no
+dejen un valor viejo.
+
 #### Archivado (PR C · 2026-09-13)
 
 | Columna | Tipo | Regla | Para qué |
@@ -1258,7 +1299,7 @@ anteriores/nuevos. La auditoría no debe ser editable desde la operación ordina
 | `tenant_id` | Estampado desde el ticket, no desde la sesión. Permite filtrar sin join |
 | `support_ticket_id` | FK **RESTRICT** (PR A, 2026-08-27). La base **rechaza** borrar un ticket que tenga historial. Antes era `CASCADE`, y con el endpoint de borrado vivo eso destruía la auditoría junto con el ticket |
 | `actor_user_id` | FK **SET NULL**. `NULL` = lo hizo el sistema. Dar de baja a un empleado no puede borrar la auditoría de lo que hizo |
-| `event_type` | `ticket_created`, `status_changed`, …, `note_added`, `attachment_added`, `charge_created` |
+| `event_type` | `ticket_created`, `status_changed`, …, `note_added`, `attachment_added`, `charge_created`. Desde KAN-129 R2b: `duplicate_linked`, `incident_linked`, `incident_unlinked`, `restored_by_incident`, `affected_services_changed` |
 | `field` | Campo afectado; `NULL` en eventos que no son cambio de campo |
 | `old_value` / `new_value` | **Código estable** (`open`, `S02`, `AC07`), nunca id interno. Para `staff_id` va el id, que sí es la identidad |
 | `metadata` | JSON. Etiqueta del momento, nombre del archivo, id de la nota. **Nunca** rutas de almacenamiento, credenciales ni datos personales de más |

@@ -1737,6 +1737,14 @@ calculadas a mano (mediana 4 · P90 15,2 · P95 17,6); filtra por «Torre Sur» 
 Mismo patrón autocontenido que el anterior (SQLite desechable, `metricas-tickets.seed.php`, admin
 con contraseña aleatoria, 127.0.0.1). Capturas y CSV en `storage/app/e2e/metricas-tickets/`.
 
+**Recorrido de navegador de los incidentes masivos (§ 154, KAN-129).** `tests/Browser/incidentes-masivos.mjs`
+radica un masivo, le asocia dos tickets, marca otro como duplicado, corrige la cifra de afectados,
+lo restablece y comprueba el arrastre, las estadísticas y los permisos; después pasa el ISP al flujo
+simple y repite el cierre. Mismo patrón autocontenido, más tres detalles que sirven de modelo:
+`MAIL_MAILER=array` (mover un ticket envía correo), caché en memoria (el robot supera las 120
+peticiones por minuto de la API) y los errores de JavaScript de la página hacen fallar el recorrido.
+Capturas en `storage/app/e2e/incidentes-masivos/`.
+
 **Recorrido de navegador del material por cantidad.** `tests/Browser/material-por-cantidad.mjs`
 recorre por pantalla *Ingresar al inventario* (crea «Fibra drop» ahí mismo, entran 100 m, y un
 modelo con dos ONU de una vez), la redirección de `/inventory/create`, la entrega con origen y
@@ -2465,6 +2473,9 @@ y los **invoca sin argumentos**; un ayudante con parámetros revienta el modelo 
 | 71 | **Un CSV con texto escrito por personas se neutraliza contra fórmulas** | Excel ejecuta como fórmula una celda que empieza por `=`, `+`, `-`, `@`, tabulador o retorno, y el asunto de un ticket lo escribe cualquiera con acceso al alta. En una exportación, todo campo de **texto libre** va por `ExportsCsv::csvText()`, que antepone un apóstrofo. **No** lo apliques a importes ni a fechas: un `-5000,00` legítimo dejaría de ser número; por eso es un helper y no parte de `putCsvRow()`. Las fechas con hora van por `csvDateTime($valor, TicketMetrics::ZONA)`: la base guarda en UTC y un ticket de las 21:00 en Bogotá sale con el día siguiente si no se convierte. Los exports de Finanzas todavía no usan `csvText()` (MEJORAS P-135). Portado en KAN-129 desde 704cb65 |
 | 72 | **`Carbon::setTestNow()` en el pasado invalida los catálogos de tickets** | `TicketCatalogs::vigentes()` filtra `valid_from <= now()`, y las filas del catálogo se siembran con la hora real al migrar. Un test que fija el reloj ANTES de esa hora ve todos los estados como no vigentes: `PATCH /support/{id}/status` responde 422 «The selected status is invalid» sin que el estado tenga nada de raro. Fija el reloj en el futuro (p. ej. el día 10 del mes siguiente, como `TicketReportsMainModelTest`) o inserta las fechas con `DB::table` sin pasar por la validación |
 | 73 | **La regla `boolean` de Laravel rechaza `?x=true` en una URL** | Sólo acepta `true`, `false`, `1`, `0`, `'1'` y `'0'` con comparación estricta, y de una query string llega el **texto** `'true'`: 422. OpenAPI serializa un `type: boolean` en la query como `true`/`false`, así que la regla rechaza justo lo que el contrato documenta (le pasó a CNO con `/partner/routers?managed_by_external_aaa=true`, 1.7.2). Para un filtro booleano en la query usa `in:true,false,1,0` y lee el valor con `$request->boolean()`. Y pruébalo con `true`: el test original sólo usaba `=1` y por eso no lo vio |
+| 74 | **Un estado que apunta a otro ticket se alcanza con su vínculo, y un masivo no tiene cliente** | `duplicado` exige `duplicate_of_id` y `asociado_incidente_masivo` exige `parent_ticket_id` en el mismo `PATCH .../status` (`TicketWorkflow::VINCULO_REQUERIDO`, § 154). Un destino nuevo así va en esa constante y su regla en `TicketIncidentService`; no escribas el vínculo con un `update()` suelto. Un `masivo` no tiene `user_id`: `$ticket->user->…` revienta con él, usa `?->`. Y cualquier cifra de resueltos o de tiempos tiene que pasar por `SupportReportController::conTiempoPropio()`, o un masivo con 40 asociados contará 41 veces |
+| 75 | **Un CHECK de PostgreSQL que da `NULL` se cumple** | `(a IS NULL AND b IS NULL) OR (a >= 0 AND b = ANY (…))` deja pasar `a = 5, b = NULL`: la segunda mitad da `NULL`, no falso. Escribe las condiciones con `IS NULL`, `=` entre dos `IS NULL` e `IS NOT DISTINCT FROM`. SQLite no lo prueba: hace falta un caso que sólo corra en pgsql (§ 154) |
+| 76 | **Dos URL de la misma ruta no vuelven a montar la página** | De `/support/5` a `/support/7` Vue reutiliza el componente: con `const id = route.params.id` cambia la dirección y se queda el contenido viejo. Pon `meta: { remountOnChange: true }` en la ruta (`DefaultLayout.vue` le da clave) o vigila el parámetro |
 ---
 
 

@@ -106,8 +106,26 @@ export default {
         return apiClient.get(`/support/${ticketId}/transitions`)
     },
 
-    updateStatus(ticketId, status, reason = null) {
-        return apiClient.patch(`/support/${ticketId}/status`, reason ? { status, reason } : { status })
+    // `vinculo` lleva `duplicate_of_id` o `parent_ticket_id` cuando el destino
+    // lo exige (KAN-129 R2b): el servidor lo dice en `requires_link` de cada destino.
+    updateStatus(ticketId, status, reason = null, vinculo = {}) {
+        return apiClient.patch(`/support/${ticketId}/status`, { status, ...(reason ? { reason } : {}), ...vinculo })
+    },
+
+    // KAN-129 R2b · Prevención de duplicados (§ 16): abiertos del cliente e
+    // incidentes masivos activos sobre su infraestructura.
+    openFor(params = {}) {
+        return apiClient.get('/support/open-for', { params })
+    },
+
+    // KAN-129 R2b · Elementos de red del ISP, para radicar un incidente masivo.
+    getNetworkElements() {
+        return apiClient.get('/support/network-elements')
+    },
+
+    // KAN-129 R2b · Incidente padre, duplicados, asociados, reincidencia y afectación.
+    getLinks(ticketId) {
+        return apiClient.get(`/support/${ticketId}/links`)
     },
 
     /** Propuesta de cierre: NO cierra. Deja el ticket en observación. */

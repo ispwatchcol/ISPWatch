@@ -267,7 +267,7 @@ const routes = [
         path: ':id',
         name: 'SupportDetail',
         component: () => import('@/pages/SupportDetail.vue'),
-        meta: { title: 'Ticket', permission: 'ticket_view' },
+        meta: { title: 'Ticket', permission: 'ticket_view', remountOnChange: true },
       },
       {
         path: ':id/edit',

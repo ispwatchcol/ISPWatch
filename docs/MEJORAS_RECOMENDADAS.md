@@ -3348,6 +3348,53 @@ cliente de **otro** router sano puede esperar detrás de ellos.
 **Recomendación.** Tras el primer agotamiento por tiempo contra un router, saltar sus demás
 clientes en esa corrida.
 
+### 📋 P-151 · El incidente masivo restablece a sus asociados sin avisarles
+
+Cuando un masivo se restablece, sus tickets asociados pasan a *Servicio restablecido* (§ 154) pero
+**no sale correo a esos clientes**: son tantos envíos como asociados, dentro de la petición del
+operador. El arrastre también es síncrono, un guardado y dos eventos por ticket: con decenas no se
+nota; con cientos, la petición tardaría. (Era P-111 en `develop`.)
+
+**Recomendación.** Cuando el ISP lo pida, encolar el arrastre y sus correos. Antes hace falta que
+los trabajos en cola corran en producción.
+
+### 📋 P-152 · Las modalidades STR y STN no se calculan
+
+El § 6 de la Solicitud Maestra nombra cinco modalidades. ISPWatch captura individual y masivo, y
+«asociado» se deduce del vínculo; «reabierto» (STR) y «sin falla confirmada» (STN) no se muestran
+ni se exportan, a la espera de **D-04**. (Era P-112 en `develop`.)
+
+**Recomendación.** Cuando el cliente decida si son campo, cálculo o etiqueta: STR sale de los
+eventos de reapertura, y STN del resultado de cierre. No hace falta tocar el modelo.
+
+### 📋 P-153 · Los minutos-cliente cuentan desde que se radica el masivo, no desde la caída
+
+La duración va del radicado del incidente a su restablecimiento (§ 154). Si se radica 40 minutos
+después de la caída, esos 40 minutos no cuentan. Tampoco se puede registrar un restablecimiento
+anterior al momento en que alguien lo marcó. (Era P-114 en `develop`.)
+
+**Recomendación.** Preguntar al cliente si quiere inicio y fin de la afectación editables y
+auditados. `TicketIncidentService::afectacion()` y `totalesDeAfectacion()` son los dos sitios.
+
+### 📋 P-154 · La cola de tickets y Estadísticas desbordan en el celular
+
+A 390 px la cola mide 852 px de ancho y Estadísticas 575. El `<main>` de `DefaultLayout.vue` es un
+elemento flexible sin `min-w-0`: crece con su contenido, y las pestañas y tablas que deberían
+desplazarse por dentro empujan la página. Es anterior a § 154; se encontró midiéndolo.
+
+La comprobación de `tickets-simplificados.mjs` no lo ve: emula `mobile: true`, y ahí una página que
+desborda agranda también `innerWidth`, así que compararlos da siempre bien.
+
+**Recomendación.** `min-w-0` en ese `<main>`, revisando las demás pantallas porque el layout es
+común, y medir contra 390 con `mobile: false`.
+
+### 📋 P-155 · Sin «Tickets · ver historial», abrir cualquier ticket muestra «No tienes permiso»
+
+`SupportDetail.vue` pide el historial siempre, aunque la pestaña esté oculta para ese rol. El 403
+dispara el aviso rojo global, encima del ticket. Es anterior a § 154.
+
+**Recomendación.** Que `cargarHistorial()` no pida nada si `canViewHistory` es falso.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3538,6 +3585,11 @@ clientes en esa corrida.
 | **P-147** | El fallo de SSH afirma «TCP reset» ante cualquier `<connection failed>` | Manda a revisar el puerto cuando la causa puede ser otra | 🟢 Baja | ✅ Resuelta 2026-12-07 (§ 151): no afirma el reset y revisa primero la dirección |
 | **P-149** | Un router que calla o cierra la conexión se lee como éxito | Un corte puede darse por aplicado sin estarlo (hallado en § 153) | 🟡 Media | 📋 Pendiente · la reconexión ya no cae en esto con un router mudo |
 | **P-150** | Con varios routers caídos, `billing:reconcile-reconnections` atiende dos clientes por corrida | Un cliente de un router sano puede esperar detrás de los de uno caído | 🟢 Baja | 📋 Pendiente · saltar el resto del router tras el primer agotamiento |
+| **P-151** | El masivo restablecido arrastra a sus asociados sin correo y de forma síncrona (§ 154) | El cliente no se entera de que volvió el servicio; lento con cientos de asociados | 🟢 Baja | 📋 Pendiente · cuando el ISP lo pida, en cola |
+| **P-152** | Las modalidades STR y STN del § 6 no se calculan | El cliente CNO no las ve en la exportación | 🟢 Baja | 📋 Pendiente · decisión D-04 |
+| **P-153** | La duración de un masivo arranca en su radicado, no en la caída | Los minutos-cliente salen por debajo de los reales | 🟢 Baja | 📋 Pendiente · decisión del cliente |
+| **P-154** | La cola y Estadísticas desbordan a 390 px (`<main>` sin `min-w-0`), y la prueba móvil no lo detecta | Hay que desplazar la página de lado en el celular | 🟡 Media | 📋 Pendiente · una clase en `DefaultLayout.vue` |
+| **P-155** | Un rol sin `ticket_view_history` ve «No tienes permiso» al abrir cualquier ticket | Aviso rojo en cada ticket a quien sí puede verlo | 🟡 Media | 📋 Pendiente · no pedir el historial sin el permiso |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |

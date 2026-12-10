@@ -25,6 +25,7 @@
                             {{ workflow.statusLabel || statusLabel(ticket.status) }}
                         </span>
                         <span :class="priorityBadgeClass(ticket.priority)">Prioridad {{ (priorityLabel(ticket.priority) || ticket.priority || '').toLowerCase() }}</span>
+                        <span v-if="esMasivo" :class="massIncidentBadgeClass" data-testid="mass-incident-badge">Incidente masivo</span>
                         <span v-if="ticket.no_charge"
                             :title="ticket.no_charge_reason || 'Esta visita no se le cobra al cliente'"
                             class="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-700 dark:bg-amber-900/30 dark:text-amber-400">
@@ -1003,8 +1004,18 @@
                         :user-id="ticket.user_id"
                         :excluir="ticket.id"
                     />
+                    <!-- KAN-129 R2b · Un masivo no tiene cliente: lo que importa
+                         es qué cayó, a cuántos y por cuánto tiempo. -->
+                    <TicketImpactCard
+                        v-else-if="esMasivo && relaciones?.impact"
+                        :ticket-id="ticket.id"
+                        :impacto="relaciones.impact"
+                        :sectorial="relaciones.sectorial"
+                        :puede-editar="canEdit && !ticket.is_archived"
+                        @guardado="alGuardarAfectacion"
+                    />
                     <!-- Cliente dado de baja: el expediente sobrevive sin ficha. -->
-                    <div v-else class="rounded-xl bg-white p-5 shadow-md dark:bg-gray-800">
+                    <div v-else-if="!esMasivo" class="rounded-xl bg-white p-5 shadow-md dark:bg-gray-800">
                         <h3 class="mb-2 text-base font-bold text-gray-800 dark:text-white">Cliente</h3>
                         <p class="text-sm text-gray-600 dark:text-gray-300">{{ nombreDelCliente }}</p>
                     </div>
@@ -1063,6 +1074,9 @@
                             </div>
                         </dl>
                     </div>
+
+                    <!-- KAN-129 R2b · Incidente padre, asociados, duplicados y reincidencia. -->
+                    <TicketRelationsCard v-if="relaciones" :links="relaciones" />
                 </div>
             </div>
         </div>
@@ -1261,6 +1275,21 @@
                     </div>
 
                     <div class="flex-1 space-y-4 overflow-y-auto p-6">
+                        <!-- KAN-129 R2b · Duplicado y asociado exigen decir DE CUÁL. -->
+                        <TicketLinkPicker
+                            v-if="accion.clave === 'transition' && accionDestino?.requires_link"
+                            v-model="vinculoElegido"
+                            :vinculo="accionDestino.requires_link"
+                            :ticket-id="ticketId"
+                            :user-id="ticket.user_id"
+                        />
+
+                        <!-- Lo que esta acción le hace a OTROS tickets, o al vínculo
+                             de éste, antes de pulsar. -->
+                        <p v-if="avisoDeVinculos" class="rounded-lg border border-purple-200 bg-purple-50 p-3 text-xs text-purple-900 dark:border-purple-800 dark:bg-purple-900/20 dark:text-purple-200" data-testid="links-notice">
+                            {{ avisoDeVinculos }}
+                        </p>
+
                         <!-- Revisión antes de cerrar: el asunto con el que se radicó
                              y el diagnóstico se pueden corregir AQUÍ, sin salir a
                              «Editar». Lo que se reportó por teléfono («Sin
@@ -1484,7 +1513,10 @@ import SerialDevicePicker from '../components/SerialDevicePicker.vue'
 import SearchableSelect from '../components/SearchableSelect.vue'
 import ChargeInstallmentsFields from '../components/ChargeInstallmentsFields.vue'
 import TicketCustomerCard from '../components/support/TicketCustomerCard.vue'
-import { groupBadgeClass, groupDotClass, priorityBadgeClass, ageInfo, ageClass } from '@/utils/ticketStyles'
+import TicketImpactCard from '../components/support/TicketImpactCard.vue'
+import TicketLinkPicker from '../components/support/TicketLinkPicker.vue'
+import TicketRelationsCard from '../components/support/TicketRelationsCard.vue'
+import { groupBadgeClass, groupDotClass, massIncidentBadgeClass, priorityBadgeClass, ageInfo, ageClass } from '@/utils/ticketStyles'
 import { deviceFullLabel, deviceIdsText, deviceModelText } from '@/utils/deviceLabels'
 import { fmtQty, keepKeyAfterError, materialDecimals, newRequestKey, quantityError, quantityStep } from '@/utils/materialQuantity'
 
@@ -2302,7 +2334,9 @@ const getCategoryLabel = (category) => categoryLabel(category)
 
 const formatDate = (date) => {
     if (!date) return '-'
+    // En hora de Bogotá (F1-20), no en la del navegador.
     return new Date(date).toLocaleDateString('es-ES', {
+        timeZone: 'America/Bogota',
         year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit'
     })
 }
@@ -2412,6 +2446,17 @@ const etiquetaDeEvento = (evento) => {
                 ? `Se marcó la visita sin cobro al cliente${motivo}`
                 : 'Se quitó la marca de sin cobro: la visita vuelve a ser cobrable'
         }
+        // KAN-129 R2b · Vínculos entre tickets y afectación.
+        case 'duplicate_linked':
+            return `Se marcó como duplicado del #${meta.ticket_id ?? evento.new_value}${meta.subject ? ` «${meta.subject}»` : ''}`
+        case 'incident_linked':
+            return `Se asoció al incidente masivo #${meta.ticket_id ?? evento.new_value}${meta.subject ? ` «${meta.subject}»` : ''}`
+        case 'incident_unlinked':
+            return `Se soltó del incidente masivo #${meta.ticket_id ?? evento.old_value}: no era la misma falla`
+        case 'restored_by_incident':
+            return `Volvió el servicio con el incidente masivo #${meta.incident_id}`
+        case 'affected_services_changed':
+            return `Cambió los servicios afectados: ${evento.old_value || 'sin registrar'} → ${evento.new_value || 'sin registrar'}`
         default: {
             const campo = NOMBRE_DE_CAMPO[evento.field] || evento.field || 'un campo'
             return `Cambió ${campo}: ${valorLegible(evento, 'old')} → ${valorLegible(evento, 'new')}`
@@ -2602,7 +2647,31 @@ const workflow = ref({
 
 const algunaAccion = computed(() => Object.values(workflow.value.actions).some(Boolean))
 
+// ── Relaciones con otros tickets (KAN-129 R2b) ───────────────────────────
+
+const relaciones = ref(null)
+const esMasivo = computed(() => ticket.value.modality === 'masivo')
+
+const cargarRelaciones = async () => {
+    try {
+        const { data } = await api.support.getLinks(ticketId)
+        relaciones.value = data
+    } catch (err) {
+        // Es información de apoyo: sin ella el ticket se sigue atendiendo.
+        console.error('Error al cargar las relaciones del ticket:', err)
+    }
+}
+
+const alGuardarAfectacion = async () => {
+    toast.value?.success('Guardado', 'La cifra de servicios afectados quedó registrada.')
+    await Promise.all([cargarRelaciones(), cargarHistorial(1)])
+}
+
 const cargarWorkflow = async () => {
+    // Lo que cambia el estado puede cambiar también los vínculos. Sin esperar:
+    // los botones no tienen por qué aguardar a la tarjeta de al lado.
+    cargarRelaciones()
+
     try {
         const { data } = await api.support.getTransitions(ticketId)
 
@@ -2729,9 +2798,9 @@ const masAcciones = computed(() => {
         if (t.code === principal) continue
         lista.push({
             key: `t-${t.code}`,
-            label: t.label,
+            label: ACCION_DE_VINCULO[t.requires_link]?.titulo ?? t.label,
             grupo: t.group,
-            seccion: t.group === 'en_espera' ? 'Poner en espera' : (t.code === 'duplicado' ? 'Otros' : 'Mover a'),
+            seccion: t.requires_link ? 'Relacionar' : (t.group === 'en_espera' ? 'Poner en espera' : 'Mover a'),
             ejecutar: () => abrirAccion('transition', t),
         })
     }
@@ -2754,7 +2823,7 @@ const masAcciones = computed(() => {
 })
 
 const masAccionesAgrupadas = computed(() => {
-    const orden = ['Mover a', 'Poner en espera', 'Cierre', 'Otros']
+    const orden = ['Mover a', 'Poner en espera', 'Relacionar', 'Cierre', 'Otros']
     return orden
         .map((titulo) => ({ titulo, acciones: masAcciones.value.filter((a) => a.seccion === titulo) }))
         .filter((g) => g.acciones.length)
@@ -2766,6 +2835,9 @@ const textoSiguientePaso = computed(() => {
     const w = workflow.value
     if (w.isTerminal) {
         return ticket.value.closed_at ? `Cerrado el ${formatDate(ticket.value.closed_at)}.` : 'Este ticket ya no se trabaja.'
+    }
+    if (sigueAUnIncidente.value) {
+        return `Sigue al incidente masivo #${relaciones.value.parent.id}: cuando vuelva el servicio, este ticket vuelve con él y quedará por cerrar.`
     }
     const faltan = w.checklist.filter((c) => !c.ok)
     if (w.nextStep?.kind === 'transition') {
@@ -2794,7 +2866,8 @@ const pestanaDetalle = ref('resumen')
 const pestanasDetalle = computed(() => [
     { key: 'resumen', label: 'Resumen' },
     { key: 'trabajo', label: 'Trabajo', count: (interventionsForSelect.value?.length || 0) + (equipmentItems.value?.filter((i) => !i.is_reversed).length || 0) },
-    ...(canCharge.value ? [{ key: 'cobros', label: 'Cobros', count: ticketCharges.value?.length || 0 }] : []),
+    // Un masivo no tiene a quién cobrarle.
+    ...(canCharge.value && !esMasivo.value ? [{ key: 'cobros', label: 'Cobros', count: ticketCharges.value?.length || 0 }] : []),
     { key: 'notas', label: 'Notas y archivos', count: (ticket.value.messages?.length || 0) + (ticket.value.attachments?.length || 0) },
     ...(canViewHistory.value ? [{ key: 'historial', label: 'Historial' }] : []),
 ])
@@ -2954,9 +3027,57 @@ const ACCIONES = {
     },
 }
 
+// KAN-129 R2b · Duplicado y asociado no son «mover a»: son relacionar con otro
+// ticket. El nombre del ESTADO no sirve de botón —en el modo simple, asociar se
+// leería «En proceso · falla masiva»—, así que se nombra lo que se hace.
+const ACCION_DE_VINCULO = {
+    duplicate_of_id: {
+        titulo: 'Marcar como duplicado',
+        descripcion: 'El mismo problema del mismo cliente, reportado dos veces. Este ticket se cierra como duplicado y se atiende el original.',
+        placeholder: 'Por ejemplo: llamó otra vez por la misma falla…',
+        textoBoton: 'Marcar como duplicado',
+    },
+    parent_ticket_id: {
+        titulo: 'Asociar a un incidente masivo',
+        descripcion: 'La falla de este cliente es parte de una falla común. Cuando el incidente se restablezca, este ticket vuelve con él.',
+        placeholder: 'Por ejemplo: se quedó sin servicio a la misma hora…',
+        textoBoton: 'Asociar',
+    },
+}
+
 const accion = ref(null)
 const accionDestino = ref(null)
+const vinculoElegido = ref(null)
 const motivoAccion = ref('')
+
+const SIGUE_ASOCIADO = 'asociado_incidente_masivo'
+const sigueAUnIncidente = computed(() => ticket.value.status === SIGUE_ASOCIADO && !!relaciones.value?.parent)
+
+/** Los estados con los que vuelve el servicio: al masivo le arrastran los asociados. */
+const VUELVE_EL_SERVICIO = ['servicio_restablecido', 'en_observacion']
+
+/** Qué les pasa a los vínculos con esta acción. Vacío si no les pasa nada. */
+const avisoDeVinculos = computed(() => {
+    if (!accion.value) return ''
+
+    const restablece = accion.value.clave === 'transition'
+        ? VUELVE_EL_SERVICIO.includes(accionDestino.value?.code)
+        : ['walk', 'resolve', 'propose', 'close', 'exception'].includes(accion.value.clave)
+
+    if (esMasivo.value) {
+        const n = (relaciones.value?.incident_children ?? []).filter((t) => t.status === SIGUE_ASOCIADO).length
+        if (!n || !restablece) return ''
+        return n === 1
+            ? 'El ticket asociado volverá con el incidente: pasará a restablecido y quedará por cerrar.'
+            : `Los ${n} tickets asociados volverán con el incidente: pasarán a restablecidos y quedarán por cerrar, cada uno con lo suyo.`
+    }
+
+    if (sigueAUnIncidente.value && accion.value.clave === 'transition' && !restablece) {
+        return `El ticket se soltará del incidente masivo #${relaciones.value.parent.id}: ya no volverá con él.`
+    }
+
+    return ''
+})
 const ejecutandoAccion = ref(false)
 
 // ── Revisión del asunto y del diagnóstico al cerrar ──────────────────────
@@ -3022,6 +3143,8 @@ const cambiosDeRevision = () => {
 const accionLista = computed(() => {
     if (!accion.value) return false
 
+    if (accion.value.clave === 'transition' && accionDestino.value?.requires_link && !vinculoElegido.value) return false
+
     if (revisaAlCerrar.value) {
         const a = revision.value.asunto
         if (!a.subject_id && !(a.subject || '').trim()) return false
@@ -3067,10 +3190,11 @@ const abrirAccion = (clave, destino = null) => {
     if (!base) return
 
     accion.value = clave === 'transition' && destino
-        ? { ...base, titulo: `Mover a «${destino.label}»` }
+        ? { ...base, titulo: `Mover a «${destino.label}»`, ...(ACCION_DE_VINCULO[destino.requires_link] ?? {}) }
         : { ...base }
 
     accionDestino.value = destino
+    vinculoElegido.value = null
     motivoAccion.value = ''
 
     if (ACCIONES_DE_CIERRE.includes(clave)) {
@@ -3246,7 +3370,12 @@ const ejecutarAccion = async () => {
 
         const { data } = await (() => {
             switch (accion.value.clave) {
-                case 'transition': return api.support.updateStatus(ticketId, accionDestino.value.code, motivo)
+                case 'transition': return api.support.updateStatus(
+                    ticketId,
+                    accionDestino.value.code,
+                    motivo,
+                    accionDestino.value.requires_link ? { [accionDestino.value.requires_link]: vinculoElegido.value } : {},
+                )
                 case 'propose':    return api.support.proposeClosure(ticketId, motivo, exencion())
                 case 'close':      return api.support.closeTicket(ticketId, motivo, exencion())
                 case 'exception':  return api.support.closeException(ticketId, motivo)

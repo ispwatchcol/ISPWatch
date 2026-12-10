@@ -258,7 +258,11 @@ class TicketReportsMainModelTest extends TestCase
         $this->assertNotNull($reabierto->fresh()->closed_at, '§ 19.5: la reapertura no borra el cierre anterior.');
 
         $duplicado = $this->ticketEn(TicketWorkflow::RADICADO);
-        $this->mover($duplicado, TicketWorkflow::DUPLICADO, 1);
+        // KAN-129 R2b: «duplicado» ya no se acepta sin decir de cuál.
+        $this->enHora(1);
+        $this->actingAs($this->supervisor)->patchJson("/api/support/{$duplicado->id}/status", [
+            'status' => TicketWorkflow::DUPLICADO, 'duplicate_of_id' => $reabierto->id,
+        ])->assertOk();
 
         $stats = $this->stats();
 

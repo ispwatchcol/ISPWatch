@@ -45,6 +45,20 @@ export const groupDotClass = (grupo) => `inline-block h-2 w-2 rounded-full ${PUN
 /** Insignia de la prioridad. */
 export const priorityBadgeClass = (prioridad) => `${BASE} ${PRIORIDADES[prioridad] || PRIORIDADES.medium}`
 
+/** Insignia de un incidente masivo (KAN-129 R2b). Morado: no lo usa ningún estado ni prioridad. */
+export const massIncidentBadgeClass = `${BASE} bg-purple-100 text-purple-800 dark:bg-purple-900/40 dark:text-purple-200`
+
+/** Nombre de un tipo de elemento de red (`Sectorial::ELEMENT_TYPES`). */
+export const networkElementLabel = (tipo) => ({
+    sectorial: 'Sectorial / AP',
+    switch: 'Switch',
+    nodo: 'Nodo',
+    olt: 'OLT',
+    splitter: 'Splitter',
+    nap: 'Caja NAP',
+    mufa: 'Mufa',
+}[tipo] || 'Elemento de red')
+
 /** Estado del servicio del cliente (customer_profile.service_status). */
 export const serviceStatusInfo = (estado) => {
     const mapa = {
