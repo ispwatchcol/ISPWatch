@@ -20,6 +20,8 @@ use Tests\TestCase;
 
 /**
  * PR #6 de CNO · Duplicados, incidentes masivos y reincidencias (§ 16).
+ * Rescatada del respaldo en KAN-129 R2b; lo que se añadió entonces —modo
+ * simple, métricas, aislamiento— está en TicketIncidentsR2bTest.
  *
  * Lo que se fija:
  *  - § 19.7: se detectan los tickets abiertos del mismo servicio y se puede
@@ -419,10 +421,10 @@ class TicketIncidentsTest extends TestCase
     /** @param  array<int, string>  $permisos */
     private function usuarioCon(array $permisos): User
     {
-        // `staff`: las transiciones viven en el grupo `staff_profile`, que
-        // autoriza por código de rol además del permiso.
+        // Un rol cualquiera: desde P-45 (§ 137) a los tickets los gobierna el panel de
+        // Roles (los permisos), no el código del rol.
         $rol = Role::create([
-            'name' => 'Rol ' . uniqid(), 'code' => 'staff',
+            'name' => 'Rol ' . uniqid(), 'code' => 'mesa_de_ayuda',
             'permissions' => $permisos, 'tenant_id' => $this->tenant->id,
         ]);
 

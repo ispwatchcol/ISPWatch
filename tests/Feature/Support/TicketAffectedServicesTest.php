@@ -318,7 +318,7 @@ class TicketAffectedServicesTest extends TestCase
     private function usuarioCon(array $permisos): User
     {
         $rol = Role::create([
-            'name' => 'Rol ' . uniqid(), 'code' => 'staff',
+            'name' => 'Rol ' . uniqid(), 'code' => 'mesa_de_ayuda',
             'permissions' => $permisos, 'tenant_id' => $this->tenant->id,
         ]);
 

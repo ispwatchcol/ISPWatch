@@ -50,7 +50,7 @@ class SupportReportController extends Controller
     use ExportsCsv;
 
     /** Estados en los que un ticket está HOY cerrado (no `duplicado`). */
-    private const CERRADOS = [TicketWorkflow::CERRADO, TicketWorkflow::CLOSED];
+    private const CERRADOS = TicketMetrics::CERRADOS;
 
     public function __construct(
         private readonly TicketCatalogs $catalogs,
@@ -96,7 +96,7 @@ class SupportReportController extends Controller
         $ahora = Carbon::now(TicketMetrics::ZONA);
         $inicioDelMes = $ahora->copy()->startOfMonth()->utc();
         $cerrados = $this->idsCerrados();
-        $resolvedThisMonth = (clone $baseQuery)
+        $resolvedThisMonth = $this->conTiempoPropio(clone $baseQuery)
             ->where(fn ($q) => $q->where('resolved_at', '>=', $inicioDelMes)
                 ->orWhere(fn ($q) => $q->whereNull('resolved_at')
                     ->whereIn('status_id', $cerrados)
@@ -133,13 +133,14 @@ class SupportReportController extends Controller
             ];
         }
 
-        // PR #6 · § 17: «incidentes reales, contactos asociados» y
+        // KAN-129 R2b · § 17: «incidentes reales, contactos asociados» y
         // «reincidencia a 7, 30 y 90 días».
-        $idDe = fn (string $code) => $this->catalogs->id(TicketCatalogs::STATUS, $code);
         $incidentes = [
             'mass_incidents'     => (clone $baseQuery)->where('modality', SupportTicket::MODALITY_MASIVO)->count(),
             'associated_tickets' => (clone $baseQuery)->whereNotNull('parent_ticket_id')->count(),
-            'duplicates'         => (clone $baseQuery)->where('status_id', $idDe(TicketWorkflow::DUPLICADO))->count(),
+            'duplicates'         => (clone $baseQuery)
+                ->whereIn('status_id', $this->catalogs->ids(TicketCatalogs::STATUS, [TicketWorkflow::DUPLICADO]))
+                ->count(),
         ];
         // F1-16 · § 17: «servicios afectados y minutos-cliente».
         $incidentes += $this->incidentes->totalesDeAfectacion($baseQuery);
@@ -237,7 +238,7 @@ class SupportReportController extends Controller
             'Horas hasta solución', 'Solución medida por', 'Horas hasta cierre',
             'Horas en espera', 'Reaperturas',
             'Intervenciones', 'Sin cobro', 'Motivo sin cobro',
-            // PR #6 · el vínculo con otro ticket, por número.
+            // KAN-129 R2b · el vínculo con otro ticket, por número.
             'Modalidad', 'Incidente padre', 'Duplicado de',
             // F1-16 · sólo en el masivo. Minutos-cliente, sólo si ya se restableció.
             'Servicios afectados', 'Cifra de afectados', 'Contactos asociados', 'Minutos-cliente',
@@ -278,7 +279,13 @@ class SupportReportController extends Controller
             }
 
             $cerradoHoy = in_array($t->status, self::CERRADOS, true);
-            [$solucion, $medidaPor] = $this->momentoDeSolucion($t->resolved_at, $t->closed_at, $cerradoHoy);
+            // Un duplicado o un asociado a un incidente no tiene tiempo propio:
+            // sus horas van en blanco, igual que no entran en el tablero. Así
+            // el P90 que el cliente recalcule en Excel da lo mismo.
+            $cuentaTiempo = $t->status !== TicketWorkflow::DUPLICADO && $t->parent_ticket_id === null;
+            [$solucion, $medidaPor] = $cuentaTiempo
+                ? TicketMetrics::momentoDeSolucion($t->resolved_at, $t->closed_at, $cerradoHoy)
+                : [null, null];
 
             $eventos = $t->historyEvents;
             $minutosEspera = TicketMetrics::minutosEnEspera(
@@ -295,7 +302,7 @@ class SupportReportController extends Controller
                 $this->csvDateTime($t->closed_at, $zona),
                 $this->horasEntre($t->created_at, $solucion),
                 $medidaPor === null ? '' : ($medidaPor === 'closure' ? 'cierre' : 'restablecimiento'),
-                $cerradoHoy ? $this->horasEntre($t->created_at, $t->closed_at) : '',
+                $cerradoHoy && $cuentaTiempo ? $this->horasEntre($t->created_at, $t->closed_at) : '',
                 number_format($minutosEspera / 60, 2, ',', ''),
                 $eventos->where('event_type', SupportTicketHistory::REOPENED)->count(),
                 $t->interventions_count,
@@ -354,27 +361,24 @@ class SupportReportController extends Controller
     }
 
     /**
-     * Momento de solución de un ticket y con qué se midió.
+     * Sólo los tickets con un tiempo de atención PROPIO (KAN-129 R2b).
      *
-     *   · `resolved_at` si existe: el PRIMER restablecimiento. Un ticket que se
-     *     reabre y se vuelve a restablecer conserva el primero (§ 19.5).
-     *   · si no, el `closed_at` de un ticket HOY cerrado: es el caso del modo
-     *     simple (y del cierre desde solución temporal en el formal). Como
-     *     `closed_at` se reescribe en cada cierre, aquí cuenta el ÚLTIMO.
+     *   · Un DUPLICADO es el mismo reporte dos veces: no es un trabajo
+     *     resuelto, aunque traiga un `resolved_at` de antes de marcarlo.
+     *   · Un ASOCIADO a un incidente masivo —también ya restablecido o
+     *     cerrado— lo resolvió el incidente, que cuenta UNA vez. Una caída con
+     *     cuarenta llamadas es un trabajo, no cuarenta y uno; si no, la mediana
+     *     sería la del nodo repetida cuarenta veces.
      *
-     * @return array{0: mixed, 1: ?string} [instante, 'restoration'|'closure'|null]
+     * No toca los totales ni el reparto por estado: ahí siguen contando.
      */
-    private function momentoDeSolucion($resueltoEl, $cerradoEl, bool $cerradoHoy): array
+    private function conTiempoPropio(Builder $query): Builder
     {
-        if ($resueltoEl) {
-            return [$resueltoEl, 'restoration'];
-        }
+        $duplicado = $this->catalogs->ids(TicketCatalogs::STATUS, [TicketWorkflow::DUPLICADO]);
 
-        if ($cerradoHoy && $cerradoEl) {
-            return [$cerradoEl, 'closure'];
-        }
-
-        return [null, null];
+        return $query
+            ->whereNull('parent_ticket_id')
+            ->where(fn ($q) => $q->whereNull('status_id')->orWhereNotIn('status_id', $duplicado));
     }
 
     /**
@@ -395,7 +399,7 @@ class SupportReportController extends Controller
     {
         $cerrados = $this->idsCerrados();
 
-        $filas = (clone $baseQuery)
+        $filas = $this->conTiempoPropio(clone $baseQuery)
             ->where(fn ($q) => $q->whereNotNull('resolved_at')
                 ->orWhere(fn ($q) => $q->whereNotNull('closed_at')->whereIn('status_id', $cerrados)))
             ->toBase()
@@ -423,7 +427,7 @@ class SupportReportController extends Controller
         foreach ($filas as $fila) {
             $cerradoHoy = in_array((int) $fila->status_id, $cerrados, true);
 
-            [$solucion, $medidaPor] = $this->momentoDeSolucion($fila->resolved_at, $fila->closed_at, $cerradoHoy);
+            [$solucion, $medidaPor] = TicketMetrics::momentoDeSolucion($fila->resolved_at, $fila->closed_at, $cerradoHoy);
             if ($solucion !== null && $medir('resolution', $fila->created_at, $solucion) && $medidaPor === 'closure') {
                 $porCierre++;
             }

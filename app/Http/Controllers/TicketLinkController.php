@@ -3,20 +3,23 @@
 namespace App\Http\Controllers;
 
 use App\Constants\Permissions;
+use App\Models\Sectorial;
 use App\Models\SupportTicket;
+use App\Models\User;
 use App\Services\TicketIncidentService;
 use App\Support\TicketWorkflow;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
 /**
- * Lectura de vínculos entre tickets — PR #6 de CNO (§ 16, § 19.7 y § 19.8).
+ * Lectura de vínculos entre tickets — PR #6 de CNO (§ 16, § 19.7 y § 19.8),
+ * montada sobre las pantallas actuales en KAN-129 R2b.
  *
  * Sólo LEE. Vincular un duplicado o asociar a un incidente es una TRANSICIÓN
  * (`PATCH /support/{id}/status` con `duplicate_of_id` o `parent_ticket_id`):
  * el vínculo y el estado se escriben juntos o no se escribe ninguno.
  *
- * Las dos rutas van con `ticket_view`: quien radica tiene que ver si el
+ * Las tres rutas van con `ticket_view`: quien radica tiene que ver si el
  * cliente ya tiene un ticket abierto, y quien mira un expediente tiene que ver
  * con qué otros está relacionado. Un ticket de otro ISP no aparece (scope de
  * `BelongsToTenant`).
@@ -51,12 +54,68 @@ class TicketLinkController extends Controller
         $sectorialId = isset($data['sectorial_id']) ? (int) $data['sectorial_id'] : null;
         $excluir = isset($data['exclude']) ? (int) $data['exclude'] : null;
 
+        // Un superadministrador de plataforma no tiene ISP: se toma el de lo que
+        // pregunta. Sin nada de donde deducirlo no se enseña nada, en vez de los
+        // incidentes de todos los operadores mezclados.
+        $tenantId ??= match (true) {
+            $userId !== null      => User::query()->whereKey($userId)->value('tenant_id'),
+            $sectorialId !== null => Sectorial::query()->whereKey($sectorialId)->value('tenant_id'),
+            $excluir !== null     => SupportTicket::query()->whereKey($excluir)->value('tenant_id'),
+            default               => null,
+        };
+
+        if (! $tenantId) {
+            return response()->json(['open_tickets' => [], 'active_incidents' => []]);
+        }
+
+        $modo = TicketWorkflow::modoDelTenant((int) $tenantId);
+
         return response()->json([
             'open_tickets' => $userId
-                ? $this->incidentes->abiertosDelCliente($userId, $excluir)->map(fn ($t) => $this->resumen($t))->values()
+                ? $this->incidentes->abiertosDelCliente((int) $tenantId, $userId, $excluir)
+                    ->map(fn ($t) => $this->resumen($t, $modo))->values()
                 : [],
-            'active_incidents' => $this->incidentes->incidentesActivos($userId, $sectorialId, $excluir)
-                ->map(fn ($t) => $this->resumenDeIncidente($t))->values(),
+            'active_incidents' => $this->incidentes->incidentesActivos((int) $tenantId, $userId, $sectorialId, $excluir)
+                ->map(fn ($t) => $this->resumenDeIncidente($t, $modo))->values(),
+        ]);
+    }
+
+    /**
+     * Elementos de red del ISP, para radicar un incidente masivo.
+     *
+     * `GET /support/network-elements`
+     *
+     * Existe porque `GET /sectorials` pide permisos de otros módulos
+     * (`view_sectorials`, `view_clients`…): quien recibe las llamadas puede no
+     * tener ninguno, y el desplegable del que depende el alta le saldría vacío
+     * sin explicación. Sólo id, nombre, tipo y de quién cuelga: ni IP ni
+     * usuario del equipo.
+     */
+    public function networkElements(Request $request)
+    {
+        $tenantId = $request->user()?->tenant_id;
+
+        if (! $tenantId) {
+            return response()->json(['data' => []]);
+        }
+
+        // `toBase()`: sin los atributos calculados del modelo (puertos libres y
+        // usados), que cuestan una consulta por fila y aquí no se leen.
+        $filas = Sectorial::query()
+            ->where('tenant_id', $tenantId)
+            ->orderBy('name')
+            ->toBase()
+            ->get(['id', 'name', 'element_type', 'parent_id']);
+
+        $nombres = $filas->pluck('name', 'id');
+
+        return response()->json([
+            'data' => $filas->map(fn ($f) => [
+                'id'           => (int) $f->id,
+                'name'         => $f->name,
+                'element_type' => $f->element_type,
+                'parent_name'  => $f->parent_id !== null ? ($nombres[$f->parent_id] ?? null) : null,
+            ])->values(),
         ]);
     }
 
@@ -72,6 +131,7 @@ class TicketLinkController extends Controller
             ->findOrFail($ticket);
 
         $ticket->load([
+            'sectorial:id,name,element_type',
             'parent' => fn ($q) => $q->withTrashed()->with('sectorial:id,name,element_type'),
             'duplicateOf' => fn ($q) => $q->withTrashed(),
         ]);
@@ -81,15 +141,17 @@ class TicketLinkController extends Controller
             : collect();
 
         $duplicados = $ticket->duplicates()->orderBy('created_at')->get();
+        $modo = TicketWorkflow::modoDelTenant($ticket->tenant_id);
 
         return response()->json([
             'modality'         => $ticket->modality,
-            'parent'           => $ticket->parent ? $this->resumenDeIncidente($ticket->parent) : null,
-            'duplicate_of'     => $ticket->duplicateOf ? $this->resumen($ticket->duplicateOf) : null,
-            'incident_children' => $hijos->map(fn ($t) => $this->resumen($t) + [
+            'sectorial'        => $this->elemento($ticket),
+            'parent'           => $ticket->parent ? $this->resumenDeIncidente($ticket->parent, $modo) : null,
+            'duplicate_of'     => $ticket->duplicateOf ? $this->resumen($ticket->duplicateOf, $modo) : null,
+            'incident_children' => $hijos->map(fn ($t) => $this->resumen($t, $modo) + [
                 'customer' => $this->nombreDelCliente($t),
             ])->values(),
-            'duplicates'       => $duplicados->map(fn ($t) => $this->resumen($t))->values(),
+            'duplicates'       => $duplicados->map(fn ($t) => $this->resumen($t, $modo))->values(),
             // Un masivo no tiene servicio propio: su reincidencia es la del
             // elemento, que también sale aquí.
             'recurrence'       => $this->incidentes->reincidencia($ticket),
@@ -101,13 +163,17 @@ class TicketLinkController extends Controller
     // ── Internos ─────────────────────────────────────────────────────────
 
     /** @return array<string, mixed> */
-    private function resumen(SupportTicket $t): array
+    private function resumen(SupportTicket $t, string $modo): array
     {
         return [
             'id'           => $t->id,
             'subject'      => $t->subject,
             'status'       => $t->status,
-            'status_label' => $t->status_label,
+            // Como lo muestra el resto de la pantalla: en el modo simple, el
+            // nombre corto («En proceso») y no el del catálogo.
+            'status_label' => (TicketWorkflow::esSimple($modo) ? TicketWorkflow::etiquetaSimple($t->status) : null)
+                ?? $t->status_label,
+            'status_group' => TicketWorkflow::grupoDe($t->status),
             'is_terminal'  => TicketWorkflow::esTerminal($t->status),
             'modality'     => $t->modality,
             'created_at'   => $t->created_at?->toJSON(),
@@ -116,16 +182,22 @@ class TicketLinkController extends Controller
     }
 
     /** @return array<string, mixed> */
-    private function resumenDeIncidente(SupportTicket $t): array
+    private function resumenDeIncidente(SupportTicket $t, string $modo): array
     {
-        return $this->resumen($t) + [
-            'sectorial' => $t->sectorial ? [
-                'id'           => $t->sectorial->id,
-                'name'         => $t->sectorial->name,
-                'element_type' => $t->sectorial->element_type,
-            ] : null,
+        return $this->resumen($t, $modo) + [
+            'sectorial' => $this->elemento($t),
             'children_count' => $t->incident_children_count ?? $t->incidentChildren()->count(),
         ];
+    }
+
+    /** @return array{id: int, name: ?string, element_type: ?string}|null */
+    private function elemento(SupportTicket $t): ?array
+    {
+        return $t->sectorial ? [
+            'id'           => $t->sectorial->id,
+            'name'         => $t->sectorial->name,
+            'element_type' => $t->sectorial->element_type,
+        ] : null;
     }
 
     private function nombreDelCliente(SupportTicket $t): string

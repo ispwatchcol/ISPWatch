@@ -6,13 +6,15 @@ use App\Models\CustomerProfile;
 use App\Models\Sectorial;
 use App\Models\SupportTicket;
 use App\Support\TicketCatalogs;
+use App\Support\TicketMetrics;
 use App\Support\TicketWorkflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
 /**
- * Duplicados, incidentes masivos y reincidencias — PR #6 de CNO (§ 16).
+ * Duplicados, incidentes masivos y reincidencias — PR #6 de CNO (§ 16),
+ * montado sobre el flujo simple/formal en KAN-129 R2b.
  *
  *   · Prevención de duplicados: «antes de crear, revisar tickets abiertos del
  *     mismo servicio e incidentes activos en su AP, PON, nodo o enlace».
@@ -92,15 +94,16 @@ class TicketIncidentService
      *
      * @return Collection<int, SupportTicket>
      */
-    public function abiertosDelCliente(int $userId, ?int $excluir = null): Collection
+    public function abiertosDelCliente(int $tenantId, int $userId, ?int $excluir = null): Collection
     {
         return SupportTicket::query()
+            ->where('tenant_id', $tenantId)
             ->where('user_id', $userId)
             ->whereNotIn('status_id', $this->idsTerminales())
             ->when($excluir, fn ($q) => $q->whereKeyNot($excluir))
             ->orderByDesc('created_at')
             ->limit(20)
-            ->get(['id', 'subject', 'status_id', 'priority_id', 'category_id', 'created_at', 'modality', 'user_id']);
+            ->get(['id', 'tenant_id', 'subject', 'status_id', 'priority_id', 'category_id', 'created_at', 'modality', 'user_id']);
     }
 
     /**
@@ -111,14 +114,18 @@ class TicketIncidentService
      * operador puede elegir uno aunque el cliente no tenga la infraestructura
      * cargada en la ficha, que es lo frecuente en datos migrados.
      *
+     * El ISP va EXPLÍCITO además del scope: a un superadministrador el scope
+     * no lo acota, y sin esto vería los incidentes de todos los operadores.
+     *
      * @return Collection<int, SupportTicket>
      */
-    public function incidentesActivos(?int $userId = null, ?int $sectorialId = null, ?int $excluir = null): Collection
+    public function incidentesActivos(int $tenantId, ?int $userId = null, ?int $sectorialId = null, ?int $excluir = null): Collection
     {
         $elementos = $this->elementosDe($userId, $sectorialId);
         $filtrarPorElemento = $userId !== null || $sectorialId !== null;
 
         return SupportTicket::query()
+            ->where('tenant_id', $tenantId)
             ->where('modality', SupportTicket::MODALITY_MASIVO)
             ->whereNotIn('status_id', $this->idsTerminales())
             ->when($filtrarPorElemento, fn ($q) => $q->whereIn('sectorial_id', $elementos ?: [0]))
@@ -127,7 +134,7 @@ class TicketIncidentService
             ->withCount('incidentChildren')
             ->orderByDesc('created_at')
             ->limit(20)
-            ->get(['id', 'subject', 'status_id', 'priority_id', 'category_id', 'created_at', 'modality', 'sectorial_id']);
+            ->get(['id', 'tenant_id', 'subject', 'status_id', 'priority_id', 'category_id', 'created_at', 'modality', 'sectorial_id']);
     }
 
     /**
@@ -336,13 +343,13 @@ class TicketIncidentService
      * AFECTADOS, la cifra que registra el operador (a quienes la falla dejó
      * sin servicio, llamaran o no).
      *
-     * LA DURACIÓN va de la radicación del masivo (`created_at`) al
-     * restablecimiento (`resolved_at`). `resolved_at` se estampa la primera
-     * vez y no se borra nunca (§ 19.5): si el incidente se reabre, la
-     * duración sigue siendo la del primer restablecimiento. Mientras no se
-     * restablece, la duración corre hasta `$ahora` y el resultado lo dice
-     * (`ongoing`); un masivo terminado sin restablecimiento (anulado, por
-     * ejemplo) no tiene duración.
+     * LA DURACIÓN va de la radicación del masivo (`created_at`) al momento en
+     * que volvió el servicio, con el MISMO criterio que los tiempos del tablero
+     * (`TicketMetrics::momentoDeSolucion()`): `resolved_at` si lo hay —se
+     * estampa la primera vez y no se borra (§ 19.5), así que reabrir no la
+     * cambia— y, si no, el cierre de un masivo HOY cerrado, que es lo que pasa
+     * en el modo simple. Mientras no vuelve, la duración corre hasta `$ahora`
+     * y el resultado lo dice (`ongoing`).
      *
      * @return array{affected_services: int|null, basis: string|null, contacts: int, duration_minutes: int|null, customer_minutes: int|null, ongoing: bool}|null
      */
@@ -354,7 +361,11 @@ class TicketIncidentService
 
         $ahora ??= Carbon::now();
         $inicio = $ticket->created_at;
-        $fin = $ticket->resolved_at;
+        [$fin] = TicketMetrics::momentoDeSolucion(
+            $ticket->resolved_at,
+            $ticket->closed_at,
+            in_array($ticket->status, TicketMetrics::CERRADOS, true),
+        );
         $enCurso = $fin === null && ! TicketWorkflow::esTerminal($ticket->status);
 
         $duracion = null;
@@ -389,10 +400,11 @@ class TicketIncidentService
         $masivos = (clone $baseQuery)
             ->where('modality', SupportTicket::MODALITY_MASIVO)
             ->toBase()
-            ->select(['id', 'status_id', 'created_at', 'resolved_at', 'affected_services', 'affected_services_basis'])
+            ->select(['id', 'status_id', 'created_at', 'resolved_at', 'closed_at', 'affected_services', 'affected_services_basis'])
             ->get();
 
         $terminales = $this->idsTerminales();
+        $cerrados = $this->catalogs->ids(TicketCatalogs::STATUS, TicketMetrics::CERRADOS);
         $totales = [
             'affected_services'  => 0,
             'affected_confirmed' => 0,
@@ -403,7 +415,13 @@ class TicketIncidentService
         ];
 
         foreach ($masivos as $m) {
-            if ($m->resolved_at === null && ! in_array((int) $m->status_id, $terminales, true)) {
+            [$fin] = TicketMetrics::momentoDeSolucion(
+                $m->resolved_at,
+                $m->closed_at,
+                in_array((int) $m->status_id, $cerrados, true),
+            );
+
+            if ($fin === null && ! in_array((int) $m->status_id, $terminales, true)) {
                 $totales['ongoing']++;
             }
 
@@ -417,9 +435,9 @@ class TicketIncidentService
             $totales[$m->affected_services_basis === SupportTicket::AFFECTED_CONFIRMED
                 ? 'affected_confirmed' : 'affected_estimated'] += $servicios;
 
-            if ($m->resolved_at !== null) {
+            if ($fin !== null) {
                 $minutos = intdiv(max(0, (int) Carbon::parse($m->created_at, 'UTC')
-                    ->diffInSeconds(Carbon::parse($m->resolved_at, 'UTC'), false)), 60);
+                    ->diffInSeconds(Carbon::parse($fin, 'UTC'), false)), 60);
                 $totales['customer_minutes'] += $servicios * $minutos;
             }
         }
@@ -432,10 +450,6 @@ class TicketIncidentService
     /** @return array<int, int> */
     private function idsTerminales(): array
     {
-        return collect(TicketWorkflow::TERMINALES)
-            ->map(fn ($code) => $this->catalogs->id(TicketCatalogs::STATUS, $code))
-            ->filter()
-            ->values()
-            ->all();
+        return $this->catalogs->ids(TicketCatalogs::STATUS, TicketWorkflow::TERMINALES);
     }
 }

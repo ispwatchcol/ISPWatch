@@ -25,6 +25,37 @@ final class TicketMetrics
      */
     public const ZONA = 'America/Bogota';
 
+    /** Estados en los que un ticket está HOY cerrado (no `duplicado`). */
+    public const CERRADOS = [TicketWorkflow::CERRADO, TicketWorkflow::CLOSED];
+
+    /**
+     * Momento de solución de un ticket y con qué se midió.
+     *
+     *   · `resolved_at` si existe: el PRIMER restablecimiento. Un ticket que se
+     *     reabre y se vuelve a restablecer conserva el primero (§ 19.5).
+     *   · si no, el `closed_at` de un ticket HOY cerrado: es el caso del modo
+     *     simple (y del cierre desde solución temporal en el formal). Como
+     *     `closed_at` se reescribe en cada cierre, aquí cuenta el ÚLTIMO.
+     *
+     * Vive aquí porque lo usan el tablero, la exportación y los minutos-cliente
+     * de un incidente masivo (KAN-129 R2b): si cada uno tuviera su propia idea
+     * de cuándo volvió el servicio, el tablero se contradiría a sí mismo.
+     *
+     * @return array{0: mixed, 1: ?string} [instante, 'restoration'|'closure'|null]
+     */
+    public static function momentoDeSolucion($resueltoEl, $cerradoEl, bool $cerradoHoy): array
+    {
+        if ($resueltoEl) {
+            return [$resueltoEl, 'restoration'];
+        }
+
+        if ($cerradoHoy && $cerradoEl) {
+            return [$cerradoEl, 'closure'];
+        }
+
+        return [null, null];
+    }
+
     /**
      * Percentil por interpolación lineal entre rangos (el método
      * `PERCENTILE.INC` de Excel / `numpy.percentile` por defecto).

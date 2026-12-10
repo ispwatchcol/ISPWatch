@@ -147,6 +147,8 @@ class SupportTicketHistory extends Model
      */
     public const DUPLICATE_LINKED     = 'duplicate_linked';
     public const INCIDENT_LINKED      = 'incident_linked';
+    /** Se saco del incidente masivo: resulto ser otra falla (KAN-129 R2b). */
+    public const INCIDENT_UNLINKED    = 'incident_unlinked';
     /** El incidente padre se restablecio y arrastro a este ticket asociado. */
     public const RESTORED_BY_INCIDENT = 'restored_by_incident';
 

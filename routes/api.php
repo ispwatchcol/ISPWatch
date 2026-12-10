@@ -714,10 +714,11 @@ Route::middleware(['auth:sanctum', 'deny_api_clients', 'saas_active'])->group(fu
             Route::delete('/support/subjects/{subject}', [TicketSubjectController::class, 'destroy']);
         });
 
-        // PR #6 de CNO · Duplicados, incidentes masivos y reincidencia (§ 16).
+        // KAN-129 R2b · Duplicados, incidentes masivos y reincidencia (§ 16).
         // Sólo LECTURA: vincular es una transición (`PATCH .../status`). Antes
         // del apiResource: `support/{support}` casaría con `support/open-for`.
         Route::get('/support/open-for', [TicketLinkController::class, 'openFor']);
+        Route::get('/support/network-elements', [TicketLinkController::class, 'networkElements']);
         Route::get('/support/{ticket}/links', [TicketLinkController::class, 'links']);
 
         Route::post('/support/{ticket}/archive', [SupportTicketController::class, 'archive'])

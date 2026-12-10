@@ -573,6 +573,15 @@ class SupportTicketController extends Controller
             ], 422);
         }
 
+        // El elemento de red es lo que HACE masivo a un incidente: se cambia por
+        // otro, pero no se deja vacío.
+        if ($ticket->esMasivo() && array_key_exists('sectorial_id', $data) && $data['sectorial_id'] === null) {
+            return response()->json([
+                'message' => 'Error de validación.',
+                'errors'  => ['sectorial_id' => ['Un incidente masivo necesita el elemento de red afectado.']],
+            ], 422);
+        }
+
         if ($error = $this->errorDeAfectacion($ticket, $data)) {
             return response()->json([
                 'message' => 'Error de validación.',
@@ -1093,7 +1102,10 @@ class SupportTicketController extends Controller
             if (!$message->is_internal) {
                 try {
                     $ticket->load('user', 'staff');
-                    Mail::to($ticket->user->email)->send(new SendTicketNotification($ticket, 'message'));
+                    // Un incidente masivo no tiene cliente a quien avisar.
+                    if ($ticket->user?->email) {
+                        Mail::to($ticket->user->email)->send(new SendTicketNotification($ticket, 'message'));
+                    }
                     if ($ticket->staff) {
                         Mail::to($ticket->staff->email)->send(new SendTicketNotification($ticket, 'message'));
                     }
@@ -1173,8 +1185,8 @@ class SupportTicketController extends Controller
                 continue;
             }
 
-            // Un masivo no puede ser duplicado ni asociarse a otro incidente:
-            // ofrecerlo terminaría siempre en 422.
+            // KAN-129 R2b · Un masivo no puede ser duplicado ni asociarse a
+            // otro incidente: ofrecerlo terminaría siempre en 422.
             if ($ticket->esMasivo() && isset(TicketWorkflow::VINCULO_REQUERIDO[$code])) {
                 continue;
             }
@@ -1355,7 +1367,7 @@ class SupportTicketController extends Controller
             // «asignado» a «en intervención» no necesita justificarse. Si llega,
             // se guarda.
             'reason' => 'nullable|string|max:500',
-            // PR #6 · El vínculo viaja CON la transición: «duplicado» exige de
+            // KAN-129 R2b · El vínculo viaja CON la transición: «duplicado» exige de
             // cuál, y «asociado a incidente masivo» exige a cuál. Ver
             // `TicketWorkflow::VINCULO_REQUERIDO`.
             'duplicate_of_id'  => 'nullable|integer',
@@ -1398,38 +1410,35 @@ class SupportTicketController extends Controller
             return $respuesta;
         }
 
-        // PR #6 · Sin vínculo no hay transición. Se valida ANTES de escribir
-        // nada: un duplicado que no dice de cuál es exactamente el hueco que
-        // dejó el PR #4.
+        // KAN-129 R2b · Sin vínculo no hay transición: un duplicado que no dice
+        // de cuál es exactamente el hueco que dejó el PR #4.
         $vinculo = TicketWorkflow::VINCULO_REQUERIDO[$destino] ?? null;
-        $objetivo = null;
 
-        if ($vinculo !== null) {
-            $idObjetivo = $data[$vinculo] ?? null;
-
-            if (! $idObjetivo) {
-                throw ValidationException::withMessages([
-                    $vinculo => $vinculo === 'duplicate_of_id'
-                        ? 'Indica de qué ticket es duplicado.'
-                        : 'Indica a qué incidente masivo se asocia.',
-                ]);
-            }
-
-            // `find` con el scope de tenant: un ticket de otro ISP «no existe».
-            $objetivo = SupportTicket::find($idObjetivo);
-            $error = $vinculo === 'duplicate_of_id'
-                ? $this->incidentes->motivoParaNoDuplicar($ticket, $objetivo)
-                : $this->incidentes->motivoParaNoAsociar($ticket, $objetivo);
-
-            if ($error !== null) {
-                throw ValidationException::withMessages([$vinculo => $error]);
-            }
+        if ($vinculo !== null && empty($data[$vinculo])) {
+            throw ValidationException::withMessages([
+                $vinculo => $vinculo === 'duplicate_of_id'
+                    ? 'Indica de qué ticket es duplicado.'
+                    : 'Indica a qué incidente masivo se asocia.',
+            ]);
         }
 
-        $arrastrados = 0;
+        [$anterior, $arrastrados] = DB::transaction(function () use ($ticket, $destino, $data, $vinculo) {
+            $objetivo = $vinculo !== null
+                ? $this->objetivoDelVinculo($ticket, $vinculo, (int) $data[$vinculo])
+                : null;
 
-        $anterior = DB::transaction(function () use ($ticket, $destino, $data, $vinculo, $objetivo, &$arrastrados) {
-            if ($vinculo !== null) {
+            // Un asociado que vuelve a trabajarse es uno que NO era la misma
+            // falla: se suelta del incidente. Si conservara el vínculo, seguiría
+            // contando como llamada de esa caída y fuera de los tiempos.
+            $soltado = TicketWorkflow::sueltaElIncidente($ticket->status, $destino)
+                ? $ticket->parent_ticket_id
+                : null;
+
+            if ($soltado !== null) {
+                $ticket->parent_ticket_id = null;
+            }
+
+            if ($objetivo !== null) {
                 // Se escribe antes que el estado para que el `save()` de la
                 // transición los guarde juntos.
                 $ticket->{$vinculo} = $objetivo->id;
@@ -1439,7 +1448,17 @@ class SupportTicketController extends Controller
             // cliente no debe haber recibido el aviso de un cambio que no fue.
             $anterior = $this->transicionar($ticket, $destino, $data['reason'] ?? null, notificar: false);
 
-            if ($vinculo !== null) {
+            if ($soltado !== null) {
+                SupportTicketHistory::registrar(
+                    $ticket,
+                    SupportTicketHistory::INCIDENT_UNLINKED,
+                    field: 'parent_ticket_id',
+                    oldValue: (string) $soltado,
+                    metadata: ['ticket_id' => $soltado],
+                );
+            }
+
+            if ($objetivo !== null) {
                 SupportTicketHistory::registrar(
                     $ticket,
                     $vinculo === 'duplicate_of_id'
@@ -1451,22 +1470,57 @@ class SupportTicketController extends Controller
                 );
             }
 
-            if ($ticket->esMasivo() && $destino === TicketWorkflow::SERVICIO_RESTABLECIDO) {
-                $arrastrados = $this->restablecerAsociados($ticket);
-            }
-
-            return $anterior;
+            return [$anterior, $this->arrastrarAsociados($ticket, $destino)];
         });
 
         $this->notificarCambioDeEstado($ticket);
 
         return response()->json([
-            'message'         => 'Estado actualizado correctamente. ✅'
-                . ($arrastrados ? " También se restablecieron {$arrastrados} ticket(s) asociados." : ''),
+            'message'         => 'Estado actualizado correctamente. ✅' . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
             'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
+    }
+
+    /**
+     * El ticket al que se vincula (original o incidente), ya validado y
+     * BLOQUEADO hasta que termine la transacción. Se llama dentro de una.
+     *
+     * EL ISP ES EL DEL TICKET, no el de quien pide: un superadministrador no
+     * tiene scope de tenant, y sin este `where` podría colgar el ticket de un
+     * operador del incidente de otro. Un ticket de otro ISP «no existe».
+     *
+     * EL BLOQUEO existe por dos carreras: asociar a un incidente mientras
+     * alguien lo cierra (el asociado quedaría colgado de algo ya cerrado, sin
+     * nadie que lo arrastre) y marcar A duplicado de B a la vez que B de A. Van
+     * los dos en orden de id para no bloquearse entre sí.
+     */
+    private function objetivoDelVinculo(SupportTicket $ticket, string $vinculo, int $idObjetivo): SupportTicket
+    {
+        $objetivo = SupportTicket::query()
+            ->where('tenant_id', $ticket->tenant_id)
+            ->whereIn('id', [$ticket->id, $idObjetivo])
+            ->orderBy('id')
+            ->lockForUpdate()
+            ->get()
+            ->firstWhere('id', $idObjetivo);
+
+        $error = $vinculo === 'duplicate_of_id'
+            ? $this->incidentes->motivoParaNoDuplicar($ticket, $objetivo)
+            : $this->incidentes->motivoParaNoAsociar($ticket, $objetivo);
+
+        if ($error !== null) {
+            throw ValidationException::withMessages([$vinculo => $error]);
+        }
+
+        return $objetivo;
+    }
+
+    /** Lo que se añade al mensaje cuando el incidente arrastró a alguien. */
+    private function textoDeArrastre(int $arrastrados): string
+    {
+        return $arrastrados ? " También se restablecieron {$arrastrados} ticket(s) asociados." : '';
     }
 
     /**
@@ -1477,15 +1531,26 @@ class SupportTicketController extends Controller
      * `asociado_incidente_masivo`: uno que ya se sacó del incidente —porque
      * resultó ser otra falla— sigue su propio camino.
      *
+     * Vale para cualquier forma de terminar el incidente —restablecerlo,
+     * proponer su cierre o cerrarlo, también por excepción—: en el modo simple
+     * no se pasa por «servicio restablecido». Ver
+     * `TicketWorkflow::RESTABLECE_ASOCIADOS`.
+     *
      * Restablece, NO cierra. Cerrar cada ticket sigue exigiendo su propio
      * expediente (§ 15): que el nodo volviera no confirma la causa de cada
      * cliente ni sustituye su prueba final.
      *
      * Sin correo al cliente, a propósito: el envío es síncrono y un incidente
-     * con cientos de asociados dejaría colgada la petición. Ver MEJORAS P-111.
+     * con cientos de asociados dejaría colgada la petición. Ver MEJORAS P-151.
+     *
+     * @return int cuántos se restablecieron
      */
-    private function restablecerAsociados(SupportTicket $incidente): int
+    private function arrastrarAsociados(SupportTicket $incidente, string $destino): int
     {
+        if (! $incidente->esMasivo() || ! in_array($destino, TicketWorkflow::RESTABLECE_ASOCIADOS, true)) {
+            return 0;
+        }
+
         $idAsociado = $this->catalogs->id(TicketCatalogs::STATUS, TicketWorkflow::ASOCIADO_INCIDENTE_MASIVO);
 
         if (! $idAsociado) {
@@ -1560,7 +1625,7 @@ class SupportTicketController extends Controller
         $destino  = TicketWorkflow::ESTADO_TRAS_PROPUESTA;
         $anterior = $ticket->status;
 
-        DB::transaction(function () use ($ticket, $destino, $data, $anterior) {
+        $arrastrados = DB::transaction(function () use ($ticket, $destino, $data, $anterior) {
             // El ticket puede estar YA en observación: entonces la propuesta no
             // mueve el estado, sólo deja el evento. Sin esta comprobación se
             // intentaría una transición de un estado a sí mismo.
@@ -1578,11 +1643,15 @@ class SupportTicketController extends Controller
                     'result'    => $ticket->result,
                 ], fn ($v) => $v !== null),
             );
+
+            return $this->arrastrarAsociados($ticket, $destino);
         });
 
         return response()->json([
-            'message'         => 'Cierre propuesto. El ticket queda a la espera de la revisión del supervisor. 📋',
+            'message'         => 'Cierre propuesto. El ticket queda a la espera de la revisión del supervisor. 📋'
+                . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
+            'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
     }
@@ -1686,7 +1755,7 @@ class SupportTicketController extends Controller
 
         $anterior = $ticket->status;
 
-        DB::transaction(function () use ($ticket, $data, $excepcion, $faltantes, $anterior) {
+        $arrastrados = DB::transaction(function () use ($ticket, $data, $excepcion, $faltantes, $anterior) {
             $this->transicionar($ticket, TicketWorkflow::CERRADO, null, notificar: false);
 
             SupportTicketHistory::registrar(
@@ -1703,16 +1772,19 @@ class SupportTicketController extends Controller
                     'result'          => $ticket->result,
                 ], fn ($v) => $v !== null && $v !== []),
             );
+
+            return $this->arrastrarAsociados($ticket, TicketWorkflow::CERRADO);
         });
 
         $this->notificarCambioDeEstado($ticket);
 
         return response()->json([
-            'message' => $excepcion
+            'message' => ($excepcion
                 ? 'Ticket cerrado por excepción. El motivo y el requisito incumplido quedan en el historial. ⚠️'
-                : 'Ticket cerrado. ✅',
+                : 'Ticket cerrado. ✅') . $this->textoDeArrastre($arrastrados),
             'previous_status' => $anterior,
             'exception'       => $excepcion,
+            'restored_children' => $arrastrados,
             'ticket'          => $ticket->fresh(['user', 'staff']),
         ]);
     }
@@ -1757,7 +1829,7 @@ class SupportTicketController extends Controller
         $anterior  = $ticket->status;
         $cerradoEl = $ticket->closed_at?->toJSON();
 
-        // PR #6 · Reabrir un duplicado es decir que NO lo era: el vínculo se
+        // KAN-129 R2b · Reabrir un duplicado es decir que NO lo era: el vínculo se
         // suelta, y de cuál se creía duplicado queda en el evento.
         $eraDuplicadoDe = $anterior === TicketWorkflow::DUPLICADO ? $ticket->duplicate_of_id : null;
 
@@ -2078,6 +2150,16 @@ class SupportTicketController extends Controller
                 'message' => 'Este ticket está marcado sin cobro al cliente, así que no puede generar cargos. '
                     . 'Quita la marca en el ticket si finalmente hay que cobrarlo.',
                 'errors'  => ['no_charge' => ['El ticket está marcado sin cobro al cliente.']],
+            ], 422);
+        }
+
+        // Un incidente masivo no tiene cliente: sin esto saldría una factura sin
+        // titular. Se cobra en el ticket del cliente, no en el del nodo.
+        if ($ticket->user_id === null) {
+            return response()->json([
+                'message' => 'Este ticket no tiene cliente, así que no hay a quién cobrarle.'
+                    . ($ticket->esMasivo() ? ' Es un incidente masivo: genera el cargo en el ticket del cliente.' : ''),
+                'errors'  => ['user_id' => ['El ticket no tiene cliente.']],
             ], 422);
         }
 

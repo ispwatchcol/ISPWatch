@@ -309,7 +309,8 @@ class TicketWorkflow
     ];
 
     /**
-     * PR #6 · Destinos que exigen un VÍNCULO con otro ticket, y en qué campo.
+     * KAN-129 R2b · Destinos que exigen un VÍNCULO con otro ticket, y en qué
+     * campo. Vale en los dos modos, formal y simple.
      *
      * Antes estos dos estados existían sin apuntar a nada: se sabía que el
      * ticket era un duplicado, no de cuál (§ 19.7), ni a qué incidente padre
@@ -319,6 +320,34 @@ class TicketWorkflow
         self::DUPLICADO                 => 'duplicate_of_id',
         self::ASOCIADO_INCIDENTE_MASIVO => 'parent_ticket_id',
     ];
+
+    /**
+     * Destinos de un incidente MASIVO que devuelven el servicio y arrastran a
+     * sus asociados a «servicio restablecido».
+     *
+     * No basta con `servicio_restablecido`: en el modo SIMPLE un ticket nunca
+     * pasa por ahí —va de «En proceso» a cerrarse— y los asociados se habrían
+     * quedado colgados para siempre de un incidente ya cerrado.
+     */
+    public const RESTABLECE_ASOCIADOS = [
+        self::SERVICIO_RESTABLECIDO,
+        self::EN_OBSERVACION,
+        self::CERRADO,
+    ];
+
+    /**
+     * ¿Salir de «asociado a incidente masivo» hacia `$hacia` SUELTA el vínculo?
+     *
+     * Sí, cuando quien lo mueve está diciendo que no era la misma falla (vuelve
+     * a trabajarse, queda en espera, o resulta ser un duplicado). No, cuando el
+     * servicio volvió o se cierra: entonces el incidente sí era la causa.
+     */
+    public static function sueltaElIncidente(?string $desde, ?string $hacia): bool
+    {
+        return $desde === self::ASOCIADO_INCIDENTE_MASIVO
+            && $hacia !== $desde
+            && ! in_array($hacia, self::RESTABLECE_ASOCIADOS, true);
+    }
 
     public static function sePuedeReabrir(?string $code): bool
     {
@@ -662,8 +691,9 @@ class TicketWorkflow
 
     /**
      * Destinos del modo simple. Desde cualquier estado de trabajo: ponerlo
-     * «en proceso», ponerlo en espera, marcarlo duplicado o cerrarlo. Cerrar
-     * va aparte (endpoint propio, como en el formal) y no figura aquí.
+     * «en proceso», ponerlo en espera, marcarlo duplicado, colgarlo de un
+     * incidente masivo o cerrarlo. Cerrar va aparte (endpoint propio, como en
+     * el formal) y no figura aquí.
      *
      * @return array<int, string>
      */
@@ -673,7 +703,12 @@ class TicketWorkflow
             return [];
         }
 
-        $destinos = [self::EN_INTERVENCION, ...self::ESPERAS_SIMPLES, self::DUPLICADO];
+        $destinos = [
+            self::EN_INTERVENCION,
+            ...self::ESPERAS_SIMPLES,
+            self::DUPLICADO,
+            self::ASOCIADO_INCIDENTE_MASIVO,
+        ];
 
         // Nunca el estado en el que ya está: moverlo a sí mismo es un 422.
         return array_values(array_filter(
