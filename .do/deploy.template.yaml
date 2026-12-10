@@ -397,6 +397,13 @@ services:
       chmod 600 storage/keys/mikrotik_core_id_ed25519
     fi
     heroku-php-apache2 public/
+  # Explícito como en los demás componentes: sin esto, que no se instalen las
+  # dependencias de desarrollo depende del valor por defecto del buildpack.
+  # ANTES DE APLICARLO en DigitalOcean: comprobar en el log de build que sigue
+  # corriendo `vite build`. Si este comando reemplazara al del buildpack, el
+  # panel saldría sin assets (public/build no se versiona).
+  build_command: |
+    composer install --no-dev --optimize-autoloader
   source_dir: /
 
 workers:
