@@ -522,7 +522,7 @@ dio el router. Los dos más comunes:
 | El aviso dice | Qué revisar |
 |---|---|
 | *Nadie respondió en esa dirección* | El firewall del router: debe haber una regla que acepte al central desde la red del túnel (comentario `ISPWatch-CORE-MGMT`). Si el router tuvo alguna vez otro tipo de túnel, esa regla puede haber quedado con la red vieja. Volver a pegar el script (*Editar router → Ver script*) la deja bien |
-| *connection failed* en el puerto SSH | Que el SSH del router acepte al central: si en *IP → Services* el SSH tiene **Available From** limitado a tus redes, falta la del túnel. Volver a pegar el script la agrega sola (desde 1.10.0) |
+| *connection failed* en el puerto SSH | Que el SSH del router acepte al central: si en *IP → Services* el SSH tiene **Available From** limitado a tus redes, falta la del túnel. Volver a pegar el script la agrega sola (desde 1.11.0) |
 | *el router RECHAZÓ el usuario y la contraseña* | Que el usuario y la contraseña del router en ISPWatch sigan siendo los del equipo |
 
 Mientras no se arregle, el intento queda en **Acciones Masivas → Failover de Cortes / Sincronización RB**, con el mismo
@@ -1664,7 +1664,7 @@ RouterOS. El usuario ya viene puesto como `ispwatch`: el script del central crea
 en el router **con la contraseña que escribas aquí**, así que no hace falta crearlo a mano.
 
 **Puertos:** por defecto SSH 22, API 8728 y web 80. **Si el SSH del equipo no está en el 22,
-indícalo en el campo de puerto SSH.** Desde la versión 1.10.0 el script deja el router en los
+indícalo en el campo de puerto SSH.** Desde la versión 1.11.0 el script deja el router en los
 puertos que tenga la ficha; antes los devolvía siempre a 22 y 8728.
 
 **Al crear el router, el sistema te lleva a su ficha** para el paso siguiente: conectarlo con
@@ -1697,7 +1697,7 @@ propias redes** (*IP → Services → Available From*): agrega la red del túnel
 quitar las que ya tenías. Si la lista está vacía (entra cualquiera), no la toca. Puedes pegarlo
 otra vez cuando quieras: no duplica nada.
 
-> **Antes de la versión 1.10.0** la ficha no sabía si un router ya tenía el script: *Editar
+> **Antes de la versión 1.11.0** la ficha no sabía si un router ya tenía el script: *Editar
 > router* abría con el interruptor **Activar Script** apagado aunque el equipo llevara meses
 > conectado. Ese interruptor ya no existe; la tarjeta lo dice sola y comprueba el túnel al abrir.
 > Tampoco se pierde lo que estabas escribiendo al pulsar **Comprobar conexión**: antes el
@@ -2035,6 +2035,9 @@ La pestaña que elijas se recuerda en tu navegador.
   teléfono, la cédula, la dirección o la IP del cliente. No importan las mayúsculas (las tildes
   sí: «Garcia» no encuentra «García»).
 - **Clic en la fila** abre el ticket. El lápiz de la derecha lleva a *Editar*.
+- **Masivo · 12** junto al asunto es una falla masiva con 12 tickets asociados: tócala para verlos
+  sin salir de la lista. **Masivo #8** dice que ese ticket es parte del incidente 8. El filtro
+  **Tipo** deja sólo los individuales o sólo los masivos (ver 14.7).
 - En el **celular**, cada ticket trae la dirección del cliente y los botones **Llamar** y
   **WhatsApp**.
 
@@ -2042,11 +2045,12 @@ La pestaña que elijas se recuerda en tu navegador.
 
 El alta tiene tres pasos y lo demás se completa después:
 
-1. **¿Quién es el cliente?** Búscalo por nombre, cédula, teléfono, dirección o IP: la lista
+1. **¿Quién es el cliente?** Deja **Individual** si es el problema de un cliente; elige **Masivo**
+   si se cayó algo que afecta a muchos (ver 14.7). Busca al cliente por nombre, cédula, teléfono, dirección o IP: la lista
    muestra debajo de cada nombre su cédula, dirección, plan y si está **cortado**. Al elegirlo
    aparece su **ficha** (estado del servicio, dirección, teléfono, IP) y —lo más importante— si
    **ya tiene un ticket abierto**. Si es el mismo problema, abre ese ticket y agrega una nota en
-   vez de crear otro.
+   vez de crear otro. También avisa si hay una **falla masiva** en su red.
    > Si llegas desde **Nuevo ticket** en la ficha del cliente, ya viene elegido.
 2. **¿Qué le pasa?** Toca uno de los **asuntos más usados** (botones) o elígelo de la lista; si
    ninguno sirve, **Otro…** y escríbelo. Escribe lo que cuenta el cliente en la descripción. Si
@@ -2516,7 +2520,20 @@ Bogotá, las horas hasta la solución y hasta el cierre, las horas en espera y c
 reabrió cada ticket.
 
 **«Resueltos (este mes)»** cuenta los tickets cuya solución fue en el mes en curso (de Bogotá),
-aunque ya estén cerrados.
+aunque ya estén cerrados. **No** cuenta los duplicados ni los asociados a un incidente masivo: los
+resolvió otro ticket. Tampoco entran en los tiempos de atención.
+
+**Incidentes, afectación y reincidencia.** Cuatro tarjetas:
+
+- **Incidentes masivos**: cuántos hubo, con sus tickets asociados y los duplicados.
+- **Servicios afectados**: la suma de esos incidentes, separando confirmados de estimados. Dice
+  cuántos no tienen cifra.
+- **Minutos-cliente**: servicios afectados × minutos sin servicio. Sólo suma los ya restablecidos.
+- **Reincidencia**: qué porcentaje de tickets son de un cliente que ya había tenido otro en los 7,
+  30 o 90 días anteriores.
+
+El archivo exportado trae también la modalidad, el incidente padre, el ticket original y, en los
+masivos, servicios afectados, contactos y minutos-cliente.
 
 > Esta pantalla y la exportación necesitan el permiso **«Tickets · métricas y exportación»** (`ticket_export`).
 
@@ -2541,6 +2558,45 @@ empresa (permiso *Administrar empresa*).
 - **Los permisos son los mismos** en los dos: quién cierra, quién reabre, quién archiva.
 - En el simple, un ticket que tenía un estado del formal (por ejemplo *En clasificación*) se
   muestra con el nombre corto (*Abierto*) y se puede seguir trabajando o cerrar.
+
+### 14.7 Fallas masivas y tickets repetidos
+
+Cuando se cae un nodo, cada cliente que llama tiene su propio ticket, pero la falla es **una**.
+
+**Crear el incidente masivo.** En **Nuevo ticket**, elige **Masivo**, el **elemento de red** que
+falló (nodo, AP, OLT, NAP…) y, si la sabes, cuántos **servicios afectados** hay: **Estimada** (los
+clientes de ese nodo) o **Confirmada**. No lleva cliente ni cobro. Si ya hay un masivo abierto en
+ese elemento, te avisa.
+
+**Asociar el ticket de un cliente.** Ábrelo → **Más acciones** → **Asociar a un incidente masivo**.
+Muestra los incidentes de la red de ese cliente; con **Ver todos los incidentes activos** puedes
+elegir otro.
+
+**Cuando vuelve el servicio.** Lleva el masivo a *Servicio restablecido* (o ciérralo, en el flujo
+simple). Los tickets que siguen asociados pasan con él: quedan en *Servicio restablecido* —
+*Resuelto* en el simple— y en la pestaña **Para cerrar**. **No se cierran solos**, porque hay que
+confirmar cliente por cliente. Antes de aceptar, la ventana dice cuántos son. A esos clientes no
+les llega correo automático.
+
+> **¿Resultó ser otra falla?** Mueve ese ticket a trabajo o a espera: se suelta del incidente.
+
+**Marcar un duplicado.** El mismo cliente reportó dos veces lo mismo: en el repetido, **Más
+acciones → Marcar como duplicado** y elige el original (o escribe su número, si ya está cerrado). Si
+son clientes distintos, no es un duplicado: es un masivo. Si te equivocaste, **reábrelo**.
+
+**En el detalle, a la derecha:**
+
+- **Relaciones**: de qué incidente es parte, sus asociados, sus duplicados y la **reincidencia**
+  (cuántos tickets anteriores tuvo ese cliente, o ese elemento de red, en 7, 30 y 90 días).
+- **Afectación** (sólo en un masivo): servicios afectados, **contactos recibidos** (los tickets
+  asociados: un nodo con 120 clientes puede generar 15 llamadas), duración y **minutos-cliente**.
+  Mientras sigue abierto son provisionales. **Corregir la cifra** queda en el historial.
+
+| Para… | Permiso |
+|---|---|
+| Crear un masivo | *Tickets · crear* |
+| Asociar o marcar duplicado | *Tickets · cambiar estado* |
+| Corregir la cifra de afectados | *Tickets · editar contenido* |
 
 ---
 

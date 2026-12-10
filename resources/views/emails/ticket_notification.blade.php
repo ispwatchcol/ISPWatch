@@ -173,10 +173,12 @@
                     </span>
                 </span>
             </div>
+            @if($ticket->user)
             <div class="info-row">
                 <span class="info-label">Cliente:</span>
                 <span class="info-value">{{ $ticket->user->user_name }} {{ $ticket->user->user_lastname }}</span>
             </div>
+            @endif
             @if($ticket->staff)
                 <div class="info-row">
                     <span class="info-label">Asignado a:</span>

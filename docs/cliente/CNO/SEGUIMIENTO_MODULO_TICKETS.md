@@ -17,6 +17,7 @@
 | **R2.5 · desacoplar escritura de enums** | `9bb760e` · PR **#235** (merge `d989154`) |
 | **R3 · eliminar enums heredados** | `74f5d8e` (+ `03136bd` fix CI) · PR **#236** (merge `58f9c4b`) |
 | **Fecha de corte de esta evaluación** | 2026-08-21 |
+| **R2b · duplicados, incidentes, reincidencia y afectación** | KAN-129 (2026-12-10) — **cumple F1-13 a F1-16 y F1-20** · PR abierto |
 | **Estado general de la entrega** | 🟡 **Base estructural entregada · expediente técnico pendiente** |
 
 ## Verificación de integridad documental
@@ -141,14 +142,14 @@ Estados: **Cumplido** · **Parcial** · **Pendiente** · **Contradicción** · *
 | **F1-10** | Reglas de cierre y excepciones auditadas | 🟡 **Parcial** | Excepciones **auditadas** con permiso propio, motivo y requisito incumplido; se exigen **3 de las 10 reglas** del §15 (causa confirmada, acción, resultado). Las otras necesitan campos que el ticket aún no captura | **PR #4** + PR #5 | — |
 | **F1-11** | Adjuntos y evidencia con metadatos | 🟡 **Parcial** | `support_ticket_attachment` con nombre, tamaño y MIME. **Acceso resuelto** (PR de endurecimiento): disco `s3`, endpoint autenticado con verificación de tenant y ticket, y lista blanca de tipos servibles en línea. **Falta hash de integridad y política de retención** | Definir hash y retención | **Decisión D-05** |
 | **F1-12** | Materiales y equipos retirados/instalados | ⚪ Pendiente | Existe `installation_equipment`, para instalaciones. **No se reutiliza**: su `installation_id` es NOT NULL con CASCADE y un ticket no tiene instalacion | **PR F3** | **D-14** y **P-55** |
-| **F1-13** | Detección de duplicados y tickets abiertos | ⚪ Pendiente | No existe | **PR #6** | — |
-| **F1-14** | Reincidencias 7/30/90 días (P1) | ⚪ Pendiente | No existe | **PR #6** | — |
-| **F1-15** | Incidente padre y tickets relacionados | ⚪ Pendiente | Sin `parent_ticket_id`; `router_outage_events` es base parcial | **PR #6** | — |
-| **F1-16** | Servicios afectados y minutos-cliente (P1) | ⚪ Pendiente | No existe | Tras PR #6 | — |
+| **F1-13** | Detección de duplicados y tickets abiertos | 🟢 **Cumplido** · PR abierto (2026-12-10) | Al radicar, aviso con los tickets abiertos del cliente y los incidentes masivos de su red. Pasar a `duplicado` **exige** el ticket original, del mismo cliente. Evento `duplicate_linked`; reabrirlo suelta el vínculo | — | Servicio = cliente mientras siga **D-01** |
+| **F1-14** | Reincidencias 7/30/90 días (P1) | 🟢 **Cumplido** · PR abierto (2026-12-10) | En el detalle, tickets anteriores del mismo servicio, con el mismo síntoma, la misma causa y en el mismo elemento de red. En el tablero, la tasa por ventana | — | Servicio = cliente (**D-01**) |
+| **F1-15** | Incidente padre y tickets relacionados | 🟢 **Cumplido** · PR abierto (2026-12-10) | Modalidad **Individual / Masivo** al radicar. El masivo es el incidente padre: sin cliente, con el elemento afectado. Asociarse **exige** `parent_ticket_id`; al restablecerse arrastra a sus asociados, sin cerrarlos | STR/STN (**P-152**) | Modalidades derivadas: **D-04** |
+| **F1-16** | Servicios afectados y minutos-cliente (P1) | 🟢 **Cumplido** · PR abierto (2026-12-10) | El masivo registra los servicios afectados, **estimados o confirmados**, con corrección auditada; los **contactos** van aparte. Minutos-cliente en el detalle, el tablero (sólo restablecidos) y el CSV | La duración arranca en el radicado, no en la caída (**P-153**) | — |
 | **F1-17** | Roles, permisos y auditoría | 🟡 **Parcial** | **Auditoría resuelta (PR #3)**. **Permisos separados (PR B)**: 20 capacidades `ticket_*`, una por acción, y ninguna ruta de ticket queda sin permiso. **Sigue faltando el MODELO DE ROLES** de la sección 18: los permisos existen, pero el reparto en Recepción/N1, N2, Técnico de campo, Supervisor y Auditor está sin confirmar | Aplicar la matriz de roles | Depende de **D-09** |
 | **F1-18** | Exportación completa y filtros por infraestructura | ⚪ Pendiente | Sin export de tickets | **PR #7** | Tras F1-06 |
 | **F1-19** | Tableros con mediana, P90 y P95 (P1) | 🟡 Parcial | Sólo `avg_resolution_time` (`SupportTicketController.php:411`); 0 percentiles | **PR #7** | — |
-| **F1-20** | Zona horaria America/Bogota | 🟡 Parcial | `config/app.php:70` → `UTC` (almacenamiento correcto); presentación sin fijar | **PR #7** | — |
+| **F1-20** | Zona horaria America/Bogota | 🟢 **Cumplido** · PR abierto (2026-12-10) | Almacenamiento en UTC. Tablero, exportación, historial, listado y detalle del ticket se presentan en `America/Bogota` | — | — |
 
 ### Solicitud 2 — Integración API (Anexo B, F2 aplicables)
 
@@ -827,7 +828,8 @@ instalados fuera de esa tabla.
 | **Dependencias** | PR #4 (el incidente tiene ciclo propio) |
 | **Pruebas** | Al crear se avisa de tickets abiertos; N tickets se vinculan a un incidente; la reincidencia se calcula por ventana |
 | **Aceptación** | Se crea un incidente padre y se le vinculan tickets individuales |
-| **Estado** | 🔒 Bloqueado por PR #4 |
+| **Estado** | 🟢 **Implementado el 2026-12-10 en KAN-129 R2b — PR abierto** (incluye F1-16) |
+| **Decisiones del equipo** | Un masivo es un ticket, no una tabla aparte. Servicio = cliente (D-01); infraestructura = elemento de red con sus ancestros. Sin permisos nuevos. Duplicados y asociados **no cuentan** como resueltos ni en los tiempos. Sin correo en el arrastre (P-151). STR/STN sin derivar (D-04, P-152) |
 
 ### PR #7 · Métricas y exportación
 
@@ -858,7 +860,7 @@ instalados fuera de esa tabla.
 | **D-01** | **Servicio específico cuando un cliente tenga varios.** El requerimiento asume `service_id` propio (F2 criterio 3); el esquema actual impone 1 cliente = 1 servicio | Es un cambio de modelo de datos con impacto en facturación, aprovisionamiento e integración | F1-01, F2-03 |
 | **D-02** | **Separación soporte / facturación.** El módulo excluye facturación pero hoy el ticket genera facturas | Funcionalidad viva que otros tenants podrían usar; retirarla es decisión de producto | F1-02 |
 | **D-03** | **Autoridad para excepciones de cierre.** Quién puede cerrar sin causa confirmada y bajo qué registro | Es una regla operativa y de responsabilidad, no técnica | F1-10, PR #4 |
-| **D-04** | **Significado de STI / STM / STS / STR / STN.** Si son campo, cálculo o etiqueta derivada | El cliente los describe como modalidad con atributos calculados, sin definir el mecanismo | F1-15, PR #6 |
+| **D-04** | 🟡 **Parcial.** Se aplicó lo que recomienda el § 6: el operador elige **Individual o Masivo** y «asociado» se deduce del vínculo. Sigue abierto cómo se derivan STR y STN. *Enunciado original:* **Significado de STI / STM / STS / STR / STN.** Si son campo, cálculo o etiqueta derivada | El cliente los describe como modalidad con atributos calculados, sin definir el mecanismo | F1-15, PR #6 |
 | **D-05** | 🟡 **Parcial · Retención y hash de adjuntos.** El **acceso** quedó resuelto en el endurecimiento posterior al PR #2 y **CNO lo confirmó el 2026-09-11** («evidencias accesibles para quienes manejan tickets»). **La retención sigue sin definir**, con instrucción expresa de **no purgar ni borrar automáticamente** | Implica política de datos personales y valor probatorio de la evidencia | F1-11 |
 | **D-06** | ✅ **CERRADA el 2026-09-11.** CNO confirmó **mantener las subcausas sólo como texto de referencia y no crear códigos individuales** — exactamente lo que el PR #1 hizo. *Enunciado original:* **Códigos de subcausa.** El Anexo A.2 enumera las subcausas en prosa («Señal baja; interferencia; saturación…») y **no les asigna código** | Los códigos son inmutables al sembrarse; improvisarlos fabricaría contrato. Se sembraron sólo las 7 familias, con las subcausas como texto de referencia en `description` | F1-03 completo, PR #2 |
 | **D-07** | **¿Se expone al integrador?** Abarca ya tres cosas: los catálogos (PR #1), los cinco campos de diagnóstico (PR #2) y el historial del ticket (PR #3). Los tres viven sólo en la API del panel | Añadir ruta y campos bajo `/v1/partner` amplía el contrato público y obliga a actualizar el OpenAPI. El PR #2 deja un test que impide filtrarlos por descuido | F2-17, F2-18 |
@@ -989,3 +991,4 @@ instalados fuera de esa tabla.
 | 2026-09-21 | **Correctivo de reapertura**: el humo del PR #4 encontró que un Administrador no podía reabrir el ticket #39. Causa raíz: `ticket_reopen` nunca se repartió —los roles `admin` tenían 17 de 20 permisos `ticket_*`—. Migración idempotente para `code = 'admin'`; la pareja `cerrado → reabierto` queda explícita en `TicketWorkflow::REAPERTURA` sin abrir la transición genérica; `GET .../transitions` ahora dice **por qué** una acción no está disponible. `ticket_close_override` sigue sin repartir a conciencia (**P-52**) | David Gómez | *(PR abierto)* |
 | 2026-09-23 | **PR F1 implementado**: intervenciones tecnicas del § 14 con numero correlativo, tecnico y acompanante congelados, cerrojo de edicion por `finished_at` y reapertura auditada con motivo. Evidencia enlazada sin duplicar archivos, con FK compuesta que impide el cruce entre tickets. Permiso `ticket_intervene` con backfill compatible. **F1-08 pasa a cumplido.** El PR #5 se dividio en F1/F2/F3; nuevas decisiones D-14 y D-15, nueva deuda P-55 y P-56 | — | *(PR abierto)* |
 | 2026-09-25 | **PR F2 implementado**: mediciones tecnicas estructuradas con los seis campos del § 12, comparacion inicial/seguimiento/final del § 13 y la **regla 5 del § 15 ya exigible** en propuesta y cierre —medicion final O razon de lista cerrada mas justificacion—. **F1-09 pasa a cumplido.** Sin permiso nuevo: reutiliza `ticket_intervene`. Nueva decision **D-16** (la lista de razones la define el equipo y falta confirmacion del cliente). Nueve pruebas del workflow se actualizaron porque el cierre cambio de contrato, sin debilitar la regla | — | *(PR abierto)* |
+| 2026-12-10 | **R2b implementado (KAN-129)**: incidentes masivos, duplicados, reincidencia y afectación, rescatados del respaldo de `develop` y montados sobre el flujo simple/formal y las pantallas actuales. **F1-13, F1-14, F1-15, F1-16 y F1-20 pasan a cumplido; D-04 a parcial.** Nueva deuda P-151 a P-153. *Las filas F1-12, F1-18 y F1-19 no se revisaron en esta actualización* | David Gómez (con Claude Code) | rama `feat/kan-129-r2b-incidentes-duplicados` |

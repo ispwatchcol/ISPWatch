@@ -83,7 +83,11 @@ class TicketBoard
                 'user:id,user_name,user_lastname,tel',
                 'user.customerProfile:user_id,address,city,service_status',
                 'staff:id,user_name,user_lastname',
+                // KAN-129 R2b · Un masivo no tiene cliente: la fila lo nombra
+                // por el elemento de red caído.
+                'sectorial:id,name,element_type',
             ])
+            ->withCount('incidentChildren')
             ->paginate($porPagina);
 
         return [
@@ -120,6 +124,12 @@ class TicketBoard
             $query->whereNull('subject_id');
         } elseif (is_numeric($asunto)) {
             $query->where('subject_id', (int) $asunto);
+        }
+
+        // KAN-129 R2b · Individual o masivo. Un valor que no existe se ignora,
+        // como el resto de los filtros de la cola.
+        if (in_array($request->query('modality'), SupportTicket::MODALITIES, true)) {
+            $query->where('modality', $request->query('modality'));
         }
 
         if ($request->filled('search')) {
@@ -332,6 +342,16 @@ class TicketBoard
             'customer_address' => $perfil?->address,
             'customer_city'    => $perfil?->city,
             'service_status'   => $perfil?->service_status,
+            // KAN-129 R2b · Masivo, y con quién está relacionado.
+            'modality'         => $t->modality,
+            'sectorial'        => $t->esMasivo() && $t->sectorial ? [
+                'id'           => $t->sectorial->id,
+                'name'         => $t->sectorial->name,
+                'element_type' => $t->sectorial->element_type,
+            ] : null,
+            'children_count'   => (int) ($t->incident_children_count ?? 0),
+            'parent_ticket_id' => $t->parent_ticket_id,
+            'duplicate_of_id'  => $t->duplicate_of_id,
             'no_charge'        => (bool) $t->no_charge,
             'no_charge_reason' => $t->no_charge_reason,
             'created_at'       => $t->created_at?->toJSON(),

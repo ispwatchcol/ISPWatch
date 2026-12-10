@@ -322,7 +322,7 @@ SCRIPT;
      *  - «Available From». Si el ISP restringió el SSH o la API a sus propias
      *    redes, el central queda fuera aunque el firewall lo acepte: RouterOS
      *    corta la conexión antes de pedir la clave y el CORE solo ve
-     *    «connection failed». Fue CORE_TOCAIMA el 2026-12-09 (§ 153 de
+     *    «connection failed». Fue CORE_TOCAIMA el 2026-12-09 (§ 155 de
      *    BITACORA_TECNICA). El bloque suma la red del túnel a esa lista sin
      *    tocar lo que ya había; si la lista está vacía (entra cualquiera), no
      *    la toca.

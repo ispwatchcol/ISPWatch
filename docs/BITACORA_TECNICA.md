@@ -12727,7 +12727,49 @@ resultado.
 fijaba la frecuencia horaria. Recorrido de navegador `tests/Browser/reconexion-acotada.mjs`, con
 un simulador del protocolo de RouterOS.
 
-## 154. El script del central abre SSH y API, y la ficha sabe si el router ya lo tiene — 2026-12-10
+## 154. Incidentes masivos, duplicados y afectación, rescatados de `develop` (KAN-129 R2b) — 2026-12-10
+
+**Por qué.** F1-13 a F1-16 de CNO se hicieron en `develop`, que se perdió; quedaron en
+`origin/backup/develop-cno` (`cbcd05e`, `0cf6b0d`, `f5bc3d5`). Mientras tanto `main` cambió el flujo
+(§ 133), las métricas (§ 144) y las pantallas. El backend se trajo con `cherry-pick -x`; la interfaz
+se volvió a hacer sobre la actual. El diseño está en ARQUITECTURA § 15.10.
+
+**Lo que el respaldo habría roto en `main`.**
+- **El modo simple.** Arrastraba a los asociados sólo en `servicio_restablecido`, por donde el
+  simple nunca pasa: quedaban colgados para siempre. Ahora también en `en_observacion` y `cerrado`.
+- **Las métricas de R2a.** Un masivo con 40 asociados sumaba 41 resueltos y 41 tiempos. Duplicados y
+  asociados quedan fuera, y sus horas salen en blanco en el CSV.
+- **El superadministrador** podía vincular tickets de dos ISP: el scope no lo acota. El objetivo se
+  busca por el ISP **del ticket**, con las dos filas bloqueadas.
+- **Cobrar un masivo** habría creado una factura sin titular. Ahora es 422.
+
+**Lo que se encontró por el camino.**
+- **El CHECK de la afectación no exigía nada** si una columna era `NULL`: PostgreSQL acepta un CHECK
+  que da `NULL`. Lo recrea `2026_12_10_000001`; editar la de noviembre no servía, porque
+  `ispwatch_dev` ya la corrió. Su limpieza sólo anula esas dos columnas y registra cuántas filas.
+- **De un ticket a otro no cambiaba la pantalla.** Vue reutiliza la página y el id se lee una vez.
+  Ya pasaba con el aviso de tickets abiertos; con «Relaciones» iba a pasar a diario.
+- **Dos fallos ajenos**, anotados sin tocar: la cola desborda en el celular y la prueba que debía
+  verlo no mide nada (P-154); y un rol sin historial ve «No tienes permiso» en cada ticket (P-155).
+
+**Decisiones.**
+- **Las migraciones de noviembre conservan su nombre.** Con otro se repetirían en `ispwatch_dev`.
+  Laravel corre las pendientes aunque su fecha sea anterior, y son idempotentes.
+- **Un asociado que resulta ser otra falla se suelta** (`incident_unlinked`) y vuelve a contar.
+- **La duración usa el criterio de R2a** (`momentoDeSolucion()`): sin eso, un ISP simple tendría
+  siempre cero minutos-cliente.
+- **`GET /support/network-elements`** en vez de `/sectorials`, que pide permisos de otros módulos.
+- **Ningún permiso nuevo.**
+- **F1-20**: historial y estadísticas ya iban en hora de Bogotá; faltaban listado, detalle y ficha.
+
+**Pruebas.** `TicketIncidentsTest` y `TicketAffectedServicesTest` (rescatadas) y
+`TicketIncidentsR2bTest` (nueva). De las suites de R2a se tocó **una llamada**:
+`TicketReportsMainModelTest` marcaba un duplicado sin decir de cuál, justo lo que ahora se prohíbe;
+sus aserciones no cambian. Recorrido de navegador `tests/Browser/incidentes-masivos.mjs`.
+Suite completa: 2387 pruebas en verde (base: 2327). Migración de diciembre aplicada en `ispwatch_dev`:
+0 filas limpiadas.
+
+## 155. El script del central abre SSH y API, y la ficha sabe si el router ya lo tiene — 2026-12-10
 
 **Qué pasaba.** Tres cosas, reportadas juntas por el usuario tras el caso Tocaima (§ 152):
 
@@ -12774,7 +12816,7 @@ un simulador del protocolo de RouterOS.
   continuación mandaba `user_rb: ""`. Hoy la ficha relee el usuario y la marca de contraseña
   guardada al generar. El recorrido lo comprueba.
 - **La ayuda de *Failover* prometía una función inexistente** (P-143): ahora dice que no se usa.
-- **«Nuevo router» crea la facturación aunque el interruptor esté apagado** (P-152). Se
+- **«Nuevo router» crea la facturación aunque el interruptor esté apagado** (P-157). Se
   documenta y no se toca: un router sin fila de `billing` no es lo mismo que uno con los días
   vacíos.
 
@@ -12794,7 +12836,7 @@ un simulador del protocolo de RouterOS.
   pide solo al pulsar *Ver script*.
 
 **Pendiente.** El bloque de *Available From* está probado como texto (`VpnScriptTest`), **no en un
-RouterOS real**. Hay que verlo en `/log` la primera vez que se pegue en un v6 y en un v7 (P-151).
+RouterOS real**. Hay que verlo en `/log` la primera vez que se pegue en un v6 y en un v7 (P-156).
 En Tocaima falta todavía lo operativo del § 152: liberar almacenamiento (*could not save
 configuration changes*) y poner la misma contraseña nueva en el router y en ISPWatch.
 

@@ -127,6 +127,13 @@
                             <li>Si un ticket se reabre, en el flujo formal la solución sigue siendo el
                                 <strong>primer</strong> restablecimiento; en el simple, como se mide con el cierre,
                                 es el <strong>último</strong> cierre.</li>
+                            <li>Un <strong>incidente masivo</strong> cuenta una vez. Sus tickets asociados y los
+                                <strong>duplicados</strong> no cuentan como resueltos ni en los tiempos —los resolvió otro
+                                ticket—, aunque sí en el total y por estado.</li>
+                            <li><strong>Minutos-cliente</strong>: servicios afectados × minutos desde que se radicó el
+                                incidente hasta que volvió el servicio.</li>
+                            <li><strong>Reincidencia</strong>: de los tickets con cliente, cuántos tuvieron otro del mismo
+                                cliente en los días anteriores.</li>
                         </ul>
                     </details>
                 </div>
@@ -161,6 +168,42 @@
                 <p v-if="descartados" class="px-6 py-3 text-xs text-amber-700 dark:text-amber-400">
                     {{ descartados }} ticket(s) con fecha de resolución o cierre anterior al radicado no se cuentan.
                 </p>
+            </div>
+
+            <!-- KAN-129 R2b · Incidentes masivos, afectación y reincidencia (§ 17). -->
+            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6" data-testid="incident-cards">
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 border border-gray-100 dark:border-gray-700" data-testid="stat-incidents">
+                    <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400">Incidentes masivos</h3>
+                    <p class="text-3xl font-bold text-gray-800 dark:text-white mt-2">{{ entero(incidentes.mass_incidents) }}</p>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {{ cuantos(incidentes.associated_tickets, 'ticket asociado', 'tickets asociados') }} · {{ cuantos(incidentes.duplicates, 'duplicado', 'duplicados') }}
+                    </p>
+                </div>
+
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 border border-gray-100 dark:border-gray-700" data-testid="stat-affected">
+                    <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400">Servicios afectados</h3>
+                    <p class="text-3xl font-bold text-gray-800 dark:text-white mt-2">{{ entero(incidentes.affected_services) }}</p>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        {{ cuantos(incidentes.affected_confirmed, 'confirmado', 'confirmados') }} · {{ cuantos(incidentes.affected_estimated, 'estimado', 'estimados') }}
+                        <template v-if="incidentes.without_affected"> · {{ cuantos(incidentes.without_affected, 'incidente', 'incidentes') }} sin cifra</template>
+                    </p>
+                </div>
+
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 border border-gray-100 dark:border-gray-700" data-testid="stat-customer-minutes">
+                    <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400">Minutos-cliente</h3>
+                    <p class="text-3xl font-bold text-gray-800 dark:text-white mt-2">{{ entero(incidentes.customer_minutes) }}</p>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        Sólo incidentes ya restablecidos<template v-if="incidentes.ongoing"> · {{ incidentes.ongoing }} en curso</template>
+                    </p>
+                </div>
+
+                <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-6 border border-gray-100 dark:border-gray-700" data-testid="stat-recurrence">
+                    <h3 class="text-sm font-medium text-gray-500 dark:text-gray-400">Reincidencia a 30 días</h3>
+                    <p class="text-3xl font-bold text-gray-800 dark:text-white mt-2">{{ tasa(30) }}</p>
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                        7 días: {{ tasa(7) }} · 90 días: {{ tasa(90) }}
+                    </p>
+                </div>
             </div>
 
             <!-- Distribuciones -->
@@ -270,6 +313,8 @@ const stats = ref({
     avg_resolution_time: 0,
     resolution_time: null,
     closure_time: null,
+    incidents: null,
+    recurrence: null,
     by_status: [],
     by_priority: [],
     by_category: [],
@@ -289,6 +334,19 @@ const filasDeTiempo = computed(() => [
     { nombre: 'Hasta la solución', datos: stats.value.resolution_time },
     { nombre: 'Hasta el cierre', datos: stats.value.closure_time },
 ])
+
+const incidentes = computed(() => stats.value.incidents || {})
+
+const entero = (n) => Number(n ?? 0).toLocaleString('es-CO')
+
+/** «1 duplicado», «3 duplicados». */
+const cuantos = (n, uno, varios) => `${entero(n)} ${Number(n) === 1 ? uno : varios}`
+
+/** «12,5 %», o «—» si en el filtro no hay tickets con los que calcularla. */
+const tasa = (dias) => {
+    const t = stats.value.recurrence?.windows?.[dias]?.rate
+    return t === null || t === undefined ? '—' : `${Number(t).toLocaleString('es-CO', { maximumFractionDigits: 1 })} %`
+}
 
 const descartados = computed(() =>
     (stats.value.resolution_time?.excluded || 0) + (stats.value.closure_time?.excluded || 0)

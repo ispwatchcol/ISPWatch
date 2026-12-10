@@ -22,11 +22,65 @@
                     <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-5 sm:p-6">
                         <div class="flex items-center gap-2 mb-4">
                             <span class="paso">1</span>
-                            <h2 class="text-lg font-bold text-gray-800 dark:text-white">¿Quién es el cliente?</h2>
+                            <h2 class="text-lg font-bold text-gray-800 dark:text-white">{{ esMasivo ? '¿Qué falló?' : '¿Quién es el cliente?' }}</h2>
+                        </div>
+
+                        <!-- KAN-129 R2b · Un cliente que llama, o una falla común
+                             que deja sin servicio a muchos. Un masivo no lleva
+                             cliente: los clientes llegan como tickets asociados. -->
+                        <div class="mb-4 grid grid-cols-2 gap-2" data-testid="modality">
+                            <button
+                                v-for="m in MODALIDADES"
+                                :key="m.code"
+                                type="button"
+                                :data-testid="`modality-${m.code}`"
+                                @click="cambiarModalidad(m.code)"
+                                class="rounded-lg border px-3 py-2 text-left transition"
+                                :class="modalidad === m.code
+                                    ? 'border-blue-600 bg-blue-50 dark:border-blue-500 dark:bg-blue-900/20'
+                                    : 'border-gray-300 hover:bg-gray-50 dark:border-gray-600 dark:hover:bg-gray-700'"
+                            >
+                                <span class="block text-sm font-semibold text-gray-800 dark:text-white">{{ m.label }}</span>
+                                <span class="block text-xs text-gray-500 dark:text-gray-400">{{ m.ayuda }}</span>
+                            </button>
+                        </div>
+
+                        <div v-if="esMasivo" class="space-y-4">
+                            <SearchableSelect
+                                v-if="!loadingElements"
+                                v-model="form.sectorial_id"
+                                :items="elements"
+                                item-key="id"
+                                item-label="name"
+                                :item-sublabel="elementSublabel"
+                                item-icon="bi-broadcast"
+                                label="Elemento de red afectado"
+                                placeholder="-- Selecciona un elemento --"
+                                search-placeholder="Nombre del nodo, AP, OLT, NAP…"
+                                empty-text="No hay elementos de red registrados."
+                                :required="true"
+                                :error="primerError('sectorial_id')"
+                                size="lg"
+                                data-testid="network-element"
+                            />
+                            <p v-else class="text-sm text-gray-500 dark:text-gray-400">Cargando elementos de red...</p>
+
+                            <ActiveIncidentsNotice v-if="form.sectorial_id" :sectorial-id="form.sectorial_id" />
+
+                            <div>
+                                <AffectedServicesFields
+                                    v-model="afectacion"
+                                    :error="primerError('affected_services') || primerError('affected_services_basis')"
+                                />
+                                <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                                    Cuántos clientes quedaron sin servicio, llamen o no. Puedes dejarla en blanco y
+                                    registrarla o corregirla después desde el ticket.
+                                </p>
+                            </div>
                         </div>
 
                         <SearchableSelect
-                            v-if="!loadingCustomers"
+                            v-else-if="!loadingCustomers"
                             v-model="form.user_id"
                             :items="customers"
                             item-key="user_id"
@@ -44,20 +98,22 @@
 
                         <!-- Ficha del cliente elegido: estado del servicio, dónde
                              es y —lo más importante— si ya tiene un ticket abierto. -->
-                        <TicketCustomerCard
-                            v-if="form.user_id"
-                            :user-id="form.user_id"
-                            titulo="Ficha del cliente"
-                            compacto
-                            class="mt-4 !shadow-none border border-gray-200 dark:border-gray-700"
-                        />
+                        <template v-if="form.user_id && !esMasivo">
+                            <TicketCustomerCard
+                                :user-id="form.user_id"
+                                titulo="Ficha del cliente"
+                                compacto
+                                class="mt-4 !shadow-none border border-gray-200 dark:border-gray-700"
+                            />
+                            <ActiveIncidentsNotice :user-id="form.user_id" class="mt-3" />
+                        </template>
                     </div>
 
                     <!-- 2 · Qué -->
                     <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-5 sm:p-6">
                         <div class="flex items-center gap-2 mb-4">
                             <span class="paso">2</span>
-                            <h2 class="text-lg font-bold text-gray-800 dark:text-white">¿Qué le pasa?</h2>
+                            <h2 class="text-lg font-bold text-gray-800 dark:text-white">{{ esMasivo ? '¿Qué está pasando?' : '¿Qué le pasa?' }}</h2>
                         </div>
 
                         <div class="space-y-4">
@@ -88,7 +144,9 @@
                                 <textarea
                                     v-model="form.description"
                                     rows="3"
-                                    placeholder="Lo que cuenta el cliente: desde cuándo, qué luces ve el equipo, si ya reinició…"
+                                    :placeholder="esMasivo
+                                        ? 'Lo que se sabe de la falla: desde cuándo, qué dejó de responder, qué se está haciendo…'
+                                        : 'Lo que cuenta el cliente: desde cuándo, qué luces ve el equipo, si ya reinició…'"
                                     class="w-full px-3 py-2 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
                                 ></textarea>
                             </div>
@@ -161,8 +219,8 @@
                         </div>
                     </div>
 
-                    <!-- Cobro (opcional) -->
-                    <div class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-5 sm:p-6">
+                    <!-- Cobro (opcional). Un masivo no tiene a quién cobrarle. -->
+                    <div v-if="!esMasivo" class="bg-white dark:bg-gray-800 rounded-xl shadow-md p-5 sm:p-6">
                         <div class="flex items-center justify-between mb-2">
                             <div class="flex items-center gap-2">
                                 <div class="w-8 h-8 rounded-lg bg-green-100 dark:bg-green-900/30 flex items-center justify-center">
@@ -299,9 +357,16 @@
 
                         <dl class="space-y-3 text-sm">
                             <div>
-                                <dt class="text-xs text-gray-500 dark:text-gray-400">Cliente</dt>
+                                <dt class="text-xs text-gray-500 dark:text-gray-400">{{ esMasivo ? 'Incidente masivo en' : 'Cliente' }}</dt>
                                 <dd class="font-semibold text-gray-800 dark:text-white">
-                                    {{ selectedCustomer ? `${selectedCustomer.name} ${selectedCustomer.last_name}` : '—' }}
+                                    <template v-if="esMasivo">{{ selectedElement?.name || '—' }}</template>
+                                    <template v-else>{{ selectedCustomer ? `${selectedCustomer.name} ${selectedCustomer.last_name}` : '—' }}</template>
+                                </dd>
+                            </div>
+                            <div v-if="esMasivo && afectacion.affected_services !== null">
+                                <dt class="text-xs text-gray-500 dark:text-gray-400">Servicios afectados</dt>
+                                <dd class="font-semibold text-gray-800 dark:text-white">
+                                    {{ afectacion.affected_services }} ({{ afectacion.affected_services_basis }})
                                 </dd>
                             </div>
                             <div>
@@ -322,7 +387,7 @@
                             </div>
                         </dl>
 
-                        <div v-if="addCharge && !noCharge" class="mt-4 p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-900/30">
+                        <div v-if="addCharge && !noCharge && !esMasivo" class="mt-4 p-3 bg-green-50 dark:bg-green-900/20 rounded-lg border border-green-200 dark:border-green-900/30">
                             <p class="text-xs text-gray-500 dark:text-gray-400 mb-2">Cobro</p>
                             <div v-for="(item, i) in chargeItems" :key="i" class="flex justify-between text-xs mb-1">
                                 <span class="text-gray-600 dark:text-gray-400 truncate max-w-[60%]">
@@ -372,9 +437,11 @@ import SearchableSelect from '../components/SearchableSelect.vue'
 import TicketDiagnosisFields from '../components/TicketDiagnosisFields.vue'
 import TicketSubjectField from '../components/TicketSubjectField.vue'
 import TicketCustomerCard from '../components/support/TicketCustomerCard.vue'
+import ActiveIncidentsNotice from '../components/support/ActiveIncidentsNotice.vue'
+import AffectedServicesFields from '../components/support/AffectedServicesFields.vue'
 import { useTicketCatalogs } from '@/composables/useTicketCatalogs'
 import { useAuthStore } from '../stores/auth'
-import { priorityBadgeClass } from '@/utils/ticketStyles'
+import { networkElementLabel, priorityBadgeClass } from '@/utils/ticketStyles'
 
 const router = useRouter()
 const route = useRoute()
@@ -389,6 +456,7 @@ const {
 
 const form = ref({
     user_id: '',
+    sectorial_id: null,
     staff_id: '',
     description: '',
     priority: 'medium',
@@ -407,6 +475,42 @@ const PRIORIDADES = [
     { code: 'high', label: 'Alta', activo: 'border-orange-500 bg-orange-500 text-white' },
     { code: 'urgent', label: 'Urgente', activo: 'border-red-600 bg-red-600 text-white' },
 ]
+
+// ── Modalidad (KAN-129 R2b) ──────────────────────────────────────────────
+//
+// Es lo único que se elige al radicar; «asociado» y «duplicado» se deciden
+// después, desde el detalle.
+const MODALIDADES = [
+    { code: 'individual', label: 'Individual', ayuda: 'Un cliente con un problema' },
+    { code: 'masivo', label: 'Masivo', ayuda: 'Una falla que afecta a muchos' },
+]
+const modalidad = ref('individual')
+const esMasivo = computed(() => modalidad.value === 'masivo')
+const afectacion = ref({ affected_services: null, affected_services_basis: null })
+
+const elements = ref([])
+const loadingElements = ref(false)
+const selectedElement = computed(() => elements.value.find(e => e.id === form.value.sectorial_id) || null)
+const elementSublabel = (e) => [networkElementLabel(e.element_type), e.parent_name ? `en ${e.parent_name}` : null].filter(Boolean).join(' · ')
+
+const cambiarModalidad = (codigo) => {
+    if (modalidad.value === codigo) return
+    modalidad.value = codigo
+    errors.value = {}
+
+    // Lo de la otra modalidad no viaja: el servidor rechazaría un masivo con
+    // cliente y un individual con servicios afectados.
+    if (codigo === 'masivo') {
+        form.value.user_id = ''
+        addCharge.value = false
+        noCharge.value = false
+        noChargeReason.value = ''
+        if (!elements.value.length) loadElements()
+    } else {
+        form.value.sectorial_id = null
+        afectacion.value = { affected_services: null, affected_services_basis: null }
+    }
+}
 
 // Asunto: `{ subject_id, subject }`. Ver TicketSubjectField.
 const asunto = ref({ subject_id: null, subject: '' })
@@ -486,16 +590,26 @@ const formatCurrency = (val) => {
     return new Intl.NumberFormat('es-CO', { style: 'currency', currency: 'COP', maximumFractionDigits: 0 }).format(n)
 }
 
+// El servidor manda listas de mensajes; la validación local, un texto.
+const primerError = (campo) => {
+    const e = errors.value[campo]
+    return (Array.isArray(e) ? e[0] : e) || ''
+}
+
 const validate = () => {
     errors.value = {}
-    if (!form.value.user_id) errors.value.user_id = 'El cliente es requerido'
+    if (esMasivo.value) {
+        if (!form.value.sectorial_id) errors.value.sectorial_id = 'Elige el elemento de red que falló'
+    } else if (!form.value.user_id) {
+        errors.value.user_id = 'El cliente es requerido'
+    }
     if (!asunto.value.subject_id && !asuntoTexto.value) errors.value.subject = 'Elige un asunto o escribe uno'
     return Object.keys(errors.value).length === 0
 }
 
 const handleSubmit = async () => {
     if (!validate()) {
-        toast.value?.error('Falta información', 'Elige el cliente y el asunto.')
+        toast.value?.error('Falta información', esMasivo.value ? 'Elige el elemento de red y el asunto.' : 'Elige el cliente y el asunto.')
         return
     }
     if (addCharge.value && !isChargeValid.value) {
@@ -507,7 +621,13 @@ const handleSubmit = async () => {
         submitting.value = true
 
         const ticketRes = await api.support.create({
-            user_id: form.value.user_id,
+            ...(esMasivo.value
+                ? {
+                    modality: 'masivo',
+                    sectorial_id: form.value.sectorial_id,
+                    ...(afectacion.value.affected_services !== null ? afectacion.value : {}),
+                }
+                : { user_id: form.value.user_id }),
             staff_id: form.value.staff_id || null,
             subject_id: asunto.value.subject_id || null,
             subject: asuntoTexto.value || null,
@@ -575,6 +695,21 @@ const loadCustomers = async () => {
         toast.value?.error('Error', 'No se pudo cargar la lista de clientes.')
     } finally {
         loadingCustomers.value = false
+    }
+}
+
+// Elementos de red, sólo cuando hacen falta. No sale de `/sectorials`, que pide
+// permisos de otros módulos que quien radica puede no tener.
+const loadElements = async () => {
+    try {
+        loadingElements.value = true
+        const { data } = await api.support.getNetworkElements()
+        elements.value = data.data || []
+    } catch (err) {
+        console.error('Error al cargar elementos de red:', err)
+        toast.value?.error('Error', 'No se pudo cargar la lista de elementos de red.')
+    } finally {
+        loadingElements.value = false
     }
 }
 

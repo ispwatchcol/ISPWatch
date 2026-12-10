@@ -1117,7 +1117,7 @@ de verdad. Pueden diferir: con `MIKROTIK_WIREGUARD_TRANSPORT` apagado (por defec
 
 En WireGuard la respuesta **no** modifica `router.ip`: la dirección del overlay es fija.
 
-### `vpn_configured` en `GET /api/routers/{router}` (desde 1.10.0)
+### `vpn_configured` en `GET /api/routers/{router}` (desde 1.11.0)
 
 Booleano: **¿se generó alguna vez el script del túnel para este router?** Es `true` cuando
 el router tiene la credencial que deja generar el script del transporte efectivo
@@ -1127,7 +1127,7 @@ el central* como configurada y comprobar el túnel al cargar. El listado `GET /a
 lo incluye.
 
 `GET /api/routers/{router}/vpn-script` no cambia de forma; el `script` que devuelve, sí
-(§ 154): deja SSH y API en `puerto_ssh` / `puerto_api` y suma la red del túnel a *Available
+(§ 155): deja SSH y API en `puerto_ssh` / `puerto_api` y suma la red del túnel a *Available
 From* de los dos servicios cuando estaba restringida.
 
 ### `POST`/`PUT /api/routers` — datos del equipo según el método de control
@@ -2577,6 +2577,9 @@ Cada ruta la gobierna **su permiso y nada más**: desde 2026-11-26 ya no existe 
 | `DELETE` | `/api/support/messages/{id}` | `ticket_note` | Elimina mensaje |
 | `PATCH` | `/api/support/{id}/status` | `ticket_transition` | **Transición**: valida estado origen contra la matriz |
 | `GET` | `/api/support/{ticket}/transitions` | `ticket_view` | Qué puede hacer AHORA quien pide. Desde § 133 también `workflow_mode`, `status_group`, `next_step`, `checklist` y `requires_final_test` |
+| `GET` | `/api/support/open-for` | `ticket_view` | Abiertos del cliente e incidentes masivos activos en su red (ver §16.3) |
+| `GET` | `/api/support/network-elements` | `ticket_view` | Elementos de red del ISP, para radicar un masivo (ver §16.3) |
+| `GET` | `/api/support/{ticket}/links` | `ticket_view` | Incidente padre, duplicados, asociados, **reincidencia** y **afectación** (ver §16.3) |
 | `GET` | `/api/support/customer-options` | `ticket_create` **o** `ticket_edit` | Clientes del ISP para el buscador del alta (§ 133). No exige `view_clients` |
 | `GET` | `/api/support/customer-context/{user}` | `ticket_view` | Ficha del cliente para el ticket: datos técnicos, tickets abiertos y, con `view_billing`/`view_invoices`, saldo (§ 133). **404** si es de otro ISP |
 | `POST` | `/api/support/{id}/propose-closure` | `ticket_transition` | **Propone** el cierre. NO cierra |
@@ -3042,6 +3045,8 @@ una transición, y valida de dónde viene el ticket.
 |---|---|
 | `status` | **obligatorio**, código vigente del catálogo |
 | `reason` | opcional, máx. 500. Si llega, queda como evento `transition_note` |
+| `duplicate_of_id` | **obligatorio si `status = duplicado`** (§16.3) |
+| `parent_ticket_id` | **obligatorio si `status = asociado_incidente_masivo`** (§16.3) |
 
 | Error | Cuándo |
 |---|---|
@@ -3352,6 +3357,98 @@ columna; «Cerrado» es el último cierre registrado (en un reabierto, el anteri
   Los importes y las fechas no se tocan.
 - **Sin columnas sensibles**: ni contraseñas ni tokens. La cédula va completa, como en la ficha
   del ticket (`customer-context`), que tampoco la enmascara.
+
+**Incidentes y reincidencia (KAN-129 R2b · 2026-12-10).** El tablero trae dos claves más:
+
+```json
+{
+  "incidents":  { "mass_incidents": 2, "associated_tickets": 31, "duplicates": 4,
+                  "affected_services": 158, "affected_confirmed": 118, "affected_estimated": 40,
+                  "customer_minutes": 15420, "ongoing": 1, "without_affected": 0 },
+  "recurrence": { "base": 120, "windows": { "7": { "count": 6, "rate": 5.0 }, "30": { "count": 15, "rate": 12.5 }, "90": { "count": 27, "rate": 22.5 } } }
+}
+```
+
+- `customer_minutes` suma **sólo los masivos ya restablecidos**. `ongoing` son los que siguen
+  abiertos y `without_affected` los que no tienen cifra.
+- `recurrence`: de los tickets del filtro **con cliente y que no son duplicados** (`base`), cuántos
+  tuvieron otro del mismo cliente en los N días anteriores, aunque caiga fuera del filtro de fechas.
+  `rate` es porcentaje, o `null` si `base` es 0.
+- **Un duplicado, o un ticket con `parent_ticket_id`, no entra** en `resolution_time`,
+  `closure_time` ni `resolved_this_month`. Sí en `total_tickets` y `by_status`.
+
+El CSV termina con siete columnas más: **Modalidad**, **Incidente padre**, **Duplicado de**,
+**Servicios afectados**, **Cifra de afectados**, **Contactos asociados** y **Minutos-cliente** (las
+cuatro últimas, sólo en los masivos). En un duplicado o un asociado, las horas y «Solución medida
+por» van **en blanco**.
+
+### 16.3 Incidentes masivos, duplicados y afectación (KAN-129 R2b · 2026-12-10)
+
+**Alta.** `POST /api/support` acepta:
+
+| Campo | Regla |
+|---|---|
+| `modality` | `individual` (por defecto) o `masivo` |
+| `sectorial_id` | **obligatorio en un masivo**: el elemento de red que falló |
+| `user_id` | obligatorio en un individual, **prohibido en un masivo** (422) |
+| `affected_services` | entero 0–1.000.000, opcional, **sólo en un masivo** |
+| `affected_services_basis` | `estimado` o `confirmado`; obligatorio si hay cifra |
+
+`PUT /api/support/{id}` corrige las dos últimas con `ticket_edit`; `affected_services: null` borra
+ambas. Evento `affected_services_changed` (`"120 (estimado)"` → `"118 (confirmado)"`). Un masivo no
+puede quedarse sin `sectorial_id` (422), y `POST .../charge` responde **422** en `user_id`: no hay a
+quién cobrarle.
+
+**Vincular es una transición.** `PATCH /api/support/{id}/status`:
+
+| Destino | Exige | 422 en ese campo si el objetivo… |
+|---|---|---|
+| `duplicado` | `duplicate_of_id` | no existe o es de otro ISP; es el mismo ticket; ya es un duplicado; alguno de los dos es masivo; es de **otro cliente** |
+| `asociado_incidente_masivo` | `parent_ticket_id` | no existe o es de otro ISP; es el mismo ticket; **no es masivo**; ya está cerrado; o el propio ticket es masivo |
+
+Vínculo y estado van en la misma transacción, con evento `duplicate_linked` o `incident_linked`.
+`GET .../transitions` marca cada destino con `requires_link` (`duplicate_of_id`, `parent_ticket_id`
+o `null`) y a un masivo no le ofrece ninguno de los dos. Sirve igual en el flujo simple y el formal.
+
+- **Arrastre.** Cuando un masivo pasa a `servicio_restablecido`, `en_observacion` o `cerrado` —por
+  `status`, `propose-closure`, `close` o `close-exception`—, los que **siguen** en
+  `asociado_incidente_masivo` pasan a `servicio_restablecido` con evento `restored_by_incident`. La
+  respuesta trae `restored_children`. No se cierran y no se les envía correo (P-151).
+- **Soltarse.** Un asociado que pasa a trabajo, espera o duplicado pierde `parent_ticket_id` (evento
+  `incident_unlinked`). Reabrir un duplicado suelta `duplicate_of_id`.
+
+**`GET /api/support/open-for?user_id=&sectorial_id=&exclude=`** — hasta 20 de cada:
+
+```json
+{ "open_tickets":     [ { "id": 41, "subject": "Sin internet", "status": "asignado", "status_label": "Asignado", "status_group": "en_curso", "is_terminal": false, "modality": "individual", "created_at": "…", "is_archived": false } ],
+  "active_incidents": [ { "id": 39, "subject": "Caída Nodo Centro", "…": "…", "sectorial": { "id": 7, "name": "Nodo Centro", "element_type": "nodo" }, "children_count": 12 } ] }
+```
+
+`active_incidents`: masivos abiertos sobre el `sectorial_id` u `olt_id` de la ficha del cliente, el
+`sectorial_id` pedido, o un **ancestro** de cualquiera. Sin `user_id` ni `sectorial_id`, todos los
+del ISP. Un superadministrador de plataforma recibe los del ISP de aquello por lo que pregunta.
+
+**`GET /api/support/network-elements`** — `{ "data": [ { "id", "name", "element_type", "parent_name" } ] }`.
+Existe porque `GET /sectorials` pide permisos de otros módulos. Sin IP ni credenciales.
+
+**`GET /api/support/{ticket}/links`** — `modality`, `sectorial`, `parent`, `duplicate_of`,
+`incident_children` (con `customer`), `duplicates`, y además:
+
+```json
+{ "recurrence": {
+    "windows": { "7":  { "service": 1, "symptom": 1, "cause": 0, "infrastructure": 1 }, "30": { "…": 0 }, "90": { "…": 0 } },
+    "previous": [ { "id": 30, "subject": "…", "status": "cerrado", "status_label": "Cerrado", "created_at": "…" } ] },
+  "impact": { "affected_services": 120, "basis": "confirmado", "contacts": 2,
+              "duration_minutes": 90, "customer_minutes": 10800, "ongoing": false } }
+```
+
+- `recurrence`: tickets radicados **antes** de éste, sin duplicados ni archivados. `service`,
+  `symptom` y `cause` son del mismo cliente; `infrastructure`, del mismo elemento de red.
+- `impact` es `null` si no es masivo. `contacts` son sus asociados. La duración va del radicado al
+  restablecimiento (o al cierre, si no pasó por él); en curso corre hasta ahora con `ongoing: true`.
+
+**La cola** (`GET /api/support?tab=`) acepta `modality` (`individual`, `masivo`) y cada fila trae
+`modality`, `sectorial` (en un masivo), `children_count`, `parent_ticket_id` y `duplicate_of_id`.
 
 ---
 
