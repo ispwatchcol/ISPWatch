@@ -1,667 +1,241 @@
 <template>
-  <div class="flex min-h-screen bg-gray-50 dark:bg-gray-900">
-    <!-- Notification Toast -->
+  <div class="min-h-screen bg-gray-50 dark:bg-gray-900">
     <NotificationToast ref="toast" />
-    
-    <main class="flex-1 p-8">
 
-      <!-- Header -->
-      <div class="flex items-center justify-between mb-10">
-        <h1 class="text-3xl font-semibold text-gray-800 dark:text-gray-100 flex items-center gap-2">
-          <v-icon name="bi-hdd-rack" class="text-blue-600 w-7 h-7" />
-          Editar Router
-        </h1>
-        
-        <button
-          @click="goBack"
-          class="bg-gray-200 dark:bg-gray-700 text-gray-700 dark:text-gray-300 
-                 px-4 py-2 rounded-lg flex items-center gap-2 hover:bg-gray-300 
-                 dark:hover:bg-gray-600 transition-all"
-        >
-          <icon-lucide-arrow-left class="w-4 h-4" />
-          Volver
-        </button>
+    <main class="mx-auto w-full max-w-4xl px-4 pt-6 sm:px-6 lg:px-8">
+      <!-- Encabezado -->
+      <header class="flex flex-wrap items-end justify-between gap-4">
+        <div class="min-w-0">
+          <button
+            type="button"
+            class="inline-flex items-center gap-1.5 rounded text-sm text-gray-500 hover:text-gray-800
+                   focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:text-gray-400 dark:hover:text-gray-200"
+            @click="goBack"
+          >
+            <icon-lucide-arrow-left class="h-4 w-4" />
+            Routers
+          </button>
+          <h1 class="mt-2 text-2xl font-semibold text-gray-900 dark:text-gray-100">Editar router</h1>
+          <p class="mt-1 truncate text-sm text-gray-500 dark:text-gray-400">
+            {{ loadedName || 'Cargando…' }}
+          </p>
+        </div>
+        <span
+          v-if="loaded"
+          class="rounded-full px-2.5 py-1 text-xs font-medium"
+          :class="form.activo
+            ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-400'
+            : 'bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300'"
+        >{{ form.activo ? 'Activo' : 'Inactivo' }}</span>
+      </header>
+
+      <div v-if="!loaded" class="mt-6 space-y-4" aria-hidden="true">
+        <div v-for="n in 3" :key="n" class="h-40 animate-pulse rounded-2xl bg-gray-200/70 dark:bg-gray-800" />
       </div>
 
-      <!-- Form Card -->
-      <div class="bg-white dark:bg-gray-800 shadow rounded-2xl p-8 w-full max-w-5xl mx-auto">
+      <form v-else id="router-form" class="mt-6 space-y-6" @submit.prevent="saveRouter">
+        <!-- Lo primero que se quiere saber al abrir un router: si el central llega a él -->
+        <RouterTunnelPanel
+          :router-id="routerId"
+          :router-name="loadedName"
+          :configured="vpnConfigured"
+          :transport="vpnTransport"
+          @connected="onTunnelConnected"
+          @generated="onScriptGenerated"
+        />
 
-        <form @submit.prevent="saveRouter" class="grid grid-cols-1 md:grid-cols-2 gap-6">
-
-            <!-- NOMBRE -->
-            <div class="col-span-2">
-                <label class="label">Nombre</label>
-                <input v-model="form.nombre" type="text" placeholder="Ej: RB 2011" class="input"/>
+        <RouterSection id="datos" title="Datos del equipo" description="Cómo se llama, qué RouterOS corre y dónde está.">
+          <template #icon><icon-lucide-router class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div class="sm:col-span-2">
+              <label for="r-name" class="field-label">Nombre</label>
+              <input id="r-name" v-model="form.nombre" type="text" placeholder="Ej: RB 2011" class="field-input" />
             </div>
-
-            <!-- IPv4 / IPv6 -->
-            <div class="col-span-2">
-                <label class="label">IPv4 / IPv6</label>
-                <input v-model="form.ip" type="text" placeholder="Ej: IP Pública..." class="input"/>
-            </div>
-
-            <!-- IPv6 -->
-            <div class="col-span-2">
-                <label class="label">IPv6</label>
-                <input v-model="form.ipv6" type="text" placeholder="Ej: 2800:abcd::1" class="input"/>
-            </div>
-
-            <!-- FAILOVER -->
-            <div class="col-span-2">
-              <label class="label flex items-center justify-between">
-                <span class="flex items-center gap-2">
-                  Failover
-                  <icon-lucide-help-circle class="w-4 h-4 text-gray-500" />
-                  <icon-lucide-refresh-cw class="w-4 h-4 text-blue-600 cursor-pointer" />
-                </span>
-              </label>
-
-              <input v-model="form.failover" type="text"
-                placeholder="Ej: IP Mikrotik Cloud"
-                class="input" />
-
-              <p class="hint">Para usar esta función debes agregar las IP de tus servidores.</p>
-            </div>
-
-            <!-- COORDENADAS -->
-            <div class="col-span-2">
-                <label class="label">Coordenadas</label>
-                <input v-model="form.coordenadas" type="text" placeholder="Ej: 21.150168,-86.875023" class="input"/>
-            </div>
-            
-            <!-- VERSION -->
             <div>
-            <label class="label text-gray-700 dark:text-gray-200">
-              Versión del firmware
-            </label>
-
-            <select v-model="form.version" class="input">
-              <option :value="null" disabled class="text-gray-400 dark:text-gray-300">
-                Seleccione una versión…
-              </option>
-
-              <option
-                v-for="v in scriptVersions"
-                :key="v.id"
-                :value="v.version"
-              >
-                {{ v.version }}
-              </option>
-            </select>
+              <label for="r-version" class="field-label">Versión de RouterOS</label>
+              <select id="r-version" v-model="form.version" class="field-input">
+                <option :value="null" disabled>Selecciona una versión</option>
+                <option v-for="v in scriptVersions" :key="v.id" :value="v.version">{{ v.version }}</option>
+              </select>
+            </div>
+            <div>
+              <label for="r-external" class="field-label">External ID</label>
+              <input id="r-external" v-model="form.external_id" class="field-input" placeholder="Ej: 000123" />
+            </div>
+            <div>
+              <label for="r-ip" class="field-label">IP de gestión</label>
+              <input id="r-ip" v-model="form.ip" type="text" placeholder="Ej: 172.16.16.248" class="field-input font-mono" />
+              <p class="field-hint">La del túnel con el central. Se actualiza sola al comprobar la conexión.</p>
+            </div>
+            <div>
+              <label for="r-ipv6" class="field-label">IPv6 <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-ipv6" v-model="form.ipv6" type="text" placeholder="Ej: 2800:abcd::1" class="field-input font-mono" />
+            </div>
+            <div>
+              <label for="r-failover" class="field-label">Failover <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-failover" v-model="form.failover" type="text" placeholder="Ej: IP Mikrotik Cloud" class="field-input" />
+              <p class="field-hint">Solo de referencia: ISPWatch todavía no lo usa.</p>
+            </div>
+            <div>
+              <label for="r-coords" class="field-label">Coordenadas <span class="font-normal text-gray-400">(opcional)</span></label>
+              <input id="r-coords" v-model="form.coordenadas" type="text" placeholder="Ej: 4.296540, -74.808460" class="field-input font-mono" />
+            </div>
           </div>
+        </RouterSection>
 
-            <!-- EXTERNAL ID -->
+        <RouterSection
+          id="acceso"
+          title="Acceso al equipo"
+          description="El usuario y los puertos con los que ISPWatch entra al router. El script del central crea el usuario «ispwatch» y deja estos puertos abiertos."
+        >
+          <template #icon><icon-lucide-key-round class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
             <div>
-              <label class="label">External ID</label>
-              <input v-model="form.external_id" class="input" placeholder="Ej: 000123" />
+              <label for="r-user" class="field-label">Usuario del router</label>
+              <input id="r-user" v-model="form.usuario" type="text" placeholder="Ej: ispwatch" autocomplete="off" class="field-input" />
             </div>
-
-            <!-- USUARIO RB -->
             <div>
-              <label class="label">Usuario del RB</label>
-              <input v-model="form.usuario" type="text" placeholder="Ej: admin" class="input" />
-            </div>
-
-            <!-- PASSWORD RB -->
-            <div>
-              <label class="label">Password del RB</label>
+              <label for="r-pass" class="field-label">Contraseña del router</label>
               <div class="relative">
                 <!-- La contraseña guardada no viaja al navegador (P-2 / KAN-45):
                      en blanco = se conserva la actual; se envía sólo si se escribe. -->
-                <input 
-                  v-model="form.password" 
-                  :type="showPassword ? 'text' : 'password'" 
-                  :placeholder="hasStoredPassword ? 'Déjalo en blanco para conservar la actual' : 'Ej: 123456'"
+                <input
+                  id="r-pass"
+                  v-model="form.password"
+                  :type="showPassword ? 'text' : 'password'"
+                  :placeholder="hasStoredPassword ? 'Guardada · déjala en blanco para conservarla' : 'Escribe la contraseña'"
                   autocomplete="new-password"
-                  class="input pr-10" 
+                  class="field-input pr-10"
                 />
-                 <button 
+                <button
                   type="button"
+                  class="absolute inset-y-0 right-0 flex items-center rounded-r-lg px-3 text-gray-400 hover:text-gray-600
+                         focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500 dark:hover:text-gray-300"
+                  :aria-label="showPassword ? 'Ocultar contraseña' : 'Mostrar contraseña'"
                   @click="showPassword = !showPassword"
-                  class="absolute inset-y-0 right-0 pr-3 flex items-center text-gray-400 hover:text-gray-600 dark:hover:text-gray-300 transition-colors focus:outline-none"
-                  tabindex="-1"
                 >
-                  <icon-lucide-eye v-if="!showPassword" class="w-5 h-5" />
-                  <icon-lucide-eye-off v-else class="w-5 h-5" />
+                  <icon-lucide-eye v-if="!showPassword" class="h-5 w-5" />
+                  <icon-lucide-eye-off v-else class="h-5 w-5" />
                 </button>
               </div>
+              <p class="field-hint">Si la cambias aquí, cámbiala también en el router (o vuelve a pegar el script).</p>
             </div>
-
-            <!-- PUERTO API -->
-            <div>
-              <label class="label">Puerto API</label>
-              <input v-model="form.puerto_api" type="number" placeholder="8728" class="input" />
-            </div>
-
-            <!-- PUERTO WWW -->
-            <div>
-              <label class="label">Puerto WWW</label>
-              <input v-model="form.puerto_www" type="number" placeholder="80" class="input" />
-            </div>
-
-            <!-- PUERTO SSH -->
-            <div>
-              <label class="label">Puerto SSH</label>
-              <input v-model="form.puerto_ssh" type="number" placeholder="22" class="input" />
-              <p class="text-xs text-gray-400 mt-1">
-                Puerto donde el router escucha SSH (/ip service). El CORE lo usa para cargar
-                clientes, planes y cortes. Déjalo vacío si es el 22.
+            <div class="grid grid-cols-3 gap-3 sm:col-span-2">
+              <div>
+                <label for="r-ssh" class="field-label">Puerto SSH</label>
+                <input id="r-ssh" v-model="form.puerto_ssh" type="number" placeholder="22" class="field-input" />
+              </div>
+              <div>
+                <label for="r-api" class="field-label">Puerto API</label>
+                <input id="r-api" v-model="form.puerto_api" type="number" placeholder="8728" class="field-input" />
+              </div>
+              <div>
+                <label for="r-www" class="field-label">Puerto WWW</label>
+                <input id="r-www" v-model="form.puerto_www" type="number" placeholder="80" class="field-input" />
+              </div>
+              <p class="field-hint col-span-3 !mt-0">
+                Por SSH el central carga clientes, planes y cortes. Vacío = 22.
               </p>
             </div>
+          </div>
+        </RouterSection>
 
-            <!-- INTERFAZ LAN -->
-            <div class="col-span-2">
-                <label class="label">Interfaz LAN</label>
-                <input v-model="form.interfaz_lan" type="text" placeholder="Ej: ether2" class="input"/>
+        <RouterSection id="red" title="Red de clientes" description="La interfaz por la que salen tus clientes y las redes de las que toman IP.">
+          <template #icon><icon-lucide-network class="h-5 w-5" /></template>
+          <div class="grid grid-cols-1 gap-5 sm:grid-cols-2">
+            <div>
+              <label for="r-lan" class="field-label">Interfaz LAN</label>
+              <input id="r-lan" v-model="form.interfaz_lan" type="text" placeholder="Ej: ether2" class="field-input font-mono" />
             </div>
-
-            <!-- RANGOS IP -->
-            <div class="col-span-2">
-                <label class="label">Rangos IP</label>
-                <textarea v-model="form.rangos_ip" rows="5" placeholder="Ej. 192.168.1.0/24 uno por línea" class="textarea"></textarea>
+            <div class="sm:col-span-2">
+              <label for="r-ranges" class="field-label">Rangos IP</label>
+              <textarea id="r-ranges" v-model="form.rangos_ip" rows="4" placeholder="Una red por línea. Ej: 192.168.1.0/24" class="field-input font-mono" />
             </div>
+          </div>
+        </RouterSection>
 
-            <!-- FACTURACIÓN -->
-            <div class="flex items-center mb-4">
-              <span class="font-medium text-gray-700 dark:text-gray-200">
-                Facturación del Router
-              </span>
+        <RouterSection id="control" title="Control de clientes" description="Cómo corta, identifica y limita el router a cada cliente.">
+          <template #icon><icon-lucide-sliders-horizontal class="h-5 w-5" /></template>
+          <RouterControlFields :form="form" :cut-types="tiposCorte" />
+        </RouterSection>
 
-              <label class="relative inline-flex items-center cursor-pointer ml-4">
-                <input type="checkbox" v-model="form.facturacion_activa" class="sr-only peer" />
-                <div class="w-11 h-6 bg-gray-300 dark:bg-gray-700 rounded-full peer-checked:bg-blue-600 transition">
-                  <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-                </div>
-              </label>
+        <RouterSection id="facturacion" title="Facturación" description="Cuándo se emiten las facturas, se recuerda el pago y se corta a los clientes de este router.">
+          <template #icon><icon-lucide-receipt class="h-5 w-5" /></template>
+          <template #actions>
+            <RouterSwitch v-model="form.facturacion_activa" title="Facturar este router" />
+          </template>
+          <template v-if="form.facturacion_activa" #default>
+            <BillingPanel :active="form.facturacion_activa" :billing="form.billing" :types="types" />
+          </template>
+        </RouterSection>
+
+        <RouterSection id="notas" title="Notas y estado">
+          <template #icon><icon-lucide-sticky-note class="h-5 w-5" /></template>
+          <div class="space-y-4">
+            <div>
+              <label for="r-comments" class="field-label">Comentarios</label>
+              <textarea id="r-comments" v-model="form.comentarios_router" rows="3" class="field-input" data-testid="router-comments" />
             </div>
-
-            <!-- PANEL DE FACTURACIÓN MODULARIZADO -->
-            <BillingPanel
-              v-if="form.facturacion_activa"
-              :active="form.facturacion_activa"
-              :billing="form.billing"
-              :types="types"
+            <RouterSwitch
+              v-model="form.activo"
+              card
+              title="Router activo"
+              description="Si lo desactivas, ISPWatch deja de gestionarlo."
             />
+          </div>
+        </RouterSection>
 
-            <!-- SCRIPT PANEL -->
-            <div class="col-span-2 flex items-center mb-4">
-              <span class="font-medium text-gray-700 dark:text-gray-200">
-                Activar Script
-              </span>
-
-              <label class="relative inline-flex items-center cursor-pointer ml-4">
-                <input type="checkbox" v-model="form.script_activo" class="sr-only peer" />
-                <div class="w-11 h-6 bg-gray-300 dark:bg-gray-700 rounded-full peer-checked:bg-blue-600 transition">
-                  <div class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full transition-transform peer-checked:translate-x-5"></div>
-                </div>
-              </label>
-
-              <!-- Por qué túnel lo gestiona ISPWatch de verdad (P-146) -->
-              <span class="ml-6 text-sm text-gray-600 dark:text-gray-300" data-testid="vpn-transport">
-                Túnel con el central:
-                <strong>{{ transportLabel(vpnTransport.effective) }}</strong>
-              </span>
-            </div>
-
-            <div
-              v-if="vpnTransport.stored !== vpnTransport.effective"
-              class="col-span-2 mb-4 -mt-2 text-sm text-amber-600 dark:text-amber-400"
-              data-testid="vpn-transport-mismatch"
-            >
-              La ficha de este router dice {{ transportLabel(vpnTransport.stored) }}, pero ISPWatch lo
-              gestiona por {{ transportLabel(vpnTransport.effective) }}: el túnel WireGuard está
-              apagado en ISPWatch.
-            </div>
-
-            <!-- MINI TERMINAL -->
-            <div v-if="form.script_activo" class="col-span-2 mb-6">
-              <div class="bg-gray-900 rounded-lg shadow-lg overflow-hidden border border-gray-700">
-                <!-- Terminal Header -->
-                <div class="bg-gray-800 px-4 py-2 flex items-center justify-between border-b border-gray-700">
-                  <div class="flex items-center gap-2">
-                    <div class="flex gap-1.5">
-                      <div class="w-3 h-3 rounded-full bg-red-500"></div>
-                      <div class="w-3 h-3 rounded-full bg-yellow-500"></div>
-                      <div class="w-3 h-3 rounded-full bg-green-500"></div>
-                    </div>
-                    <span class="text-xs text-gray-400 ml-2">{{ vpnTransport.effective === 'wireguard' ? 'VPN-WireGuard-Client.rsc' : 'VPN-L2TP-Client.rsc' }}</span>
-                  </div>
-                  
-                  <!-- Copy Button -->
-                  <button
-                    type="button"
-                    @click.prevent="copyScript"
-                    class="flex items-center gap-1.5 px-3 py-1 text-xs bg-blue-600 hover:bg-blue-700 
-                           text-white rounded transition-colors"
-                    :disabled="loadingScript"
-                  >
-                    <icon-lucide-copy v-if="!copied" class="w-3 h-3" />
-                    <icon-lucide-check v-else class="w-3 h-3" />
-                    {{ copied ? 'Copiado!' : 'Copiar Script' }}
-                  </button>
-                </div>
-                
-                <!-- Terminal Content -->
-                <div class="p-4 font-mono text-sm">
-                  <pre v-if="loadingScript" class="text-yellow-400">Cargando script...</pre>
-                  <pre v-else-if="vpnScript" class="text-green-400"><code>{{ vpnScript }}</code></pre>
-                  <pre v-else class="text-red-400">Error al cargar el script</pre>
-                </div>
-
-                <!-- Connection Status -->
-                <div v-if="connectionStatus" class="px-4 py-3 border-t border-gray-700 bg-gray-800">
-                  <div class="flex items-center gap-2">
-                    <div 
-                      class="w-2 h-2 rounded-full"
-                      :class="{
-                        'bg-green-500 animate-pulse': connectionStatus.connected,
-                        'bg-red-500': !connectionStatus.connected && !verifyingConnection,
-                        'bg-yellow-500 animate-pulse': verifyingConnection
-                      }"
-                    ></div>
-                    <span class="text-xs text-gray-300">{{ connectionStatus.message }}</span>
-                  </div>
-                </div>
-
-                <!-- Verify Connection Button -->
-                <div class="px-4 py-3 border-t border-gray-700 bg-gray-800">
-                  <button
-                    type="button"
-                    @click.prevent="verifyConnection"
-                    class="w-full flex items-center justify-center gap-2 px-4 py-2 
-                           bg-green-600 hover:bg-green-700 text-white rounded-lg 
-                           transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                    :disabled="verifyingConnection || loadingScript"
-                  >
-                    <icon-lucide-wifi v-if="!verifyingConnection" class="w-4 h-4" />
-                    <icon-lucide-loader-2 v-else class="w-4 h-4 animate-spin" />
-                    {{ verifyingConnection ? 'Verificando...' : 'Comprobar Conexión' }}
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <!-- SELECT: TIPO DE CORTE -->
-            <div class="col-span-2 mb-2">
-              <label class="label text-gray-700 dark:text-gray-200">
-                Tipo de corte de servicio
-              </label>
-
-              <select v-model="form.tipo_corte" class="input">
-                <option :value="null" disabled class="text-gray-400 dark:text-gray-300">
-                  Seleccione una opción
-                </option>
-
-                <option
-                  v-for="t in tiposCorte"
-                  :key="t.id"
-                  :value="t.id"
-                >
-                  {{ t.name }}
-                </option>
-              </select>
-            </div>
-
-            <!-- ============ MÉTODO DE CONTROL (uno solo) ============ -->
-            <div class="col-span-2">
-              <div class="mb-3">
-                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Método de control en Mikrotik</h3>
-                <p class="hint">Selecciona solo uno. Define cómo se gestiona y limita a cada cliente en el RB.</p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-                <!-- Simple Queue -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.simple_queue ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control Simple Queue</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Habilitar control por queues</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.simple_queue" @change="setControlMode('simple_queue')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.simple_queue ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.simple_queue ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Control PCQ -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.control_pcq ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control PCQ + Address-list</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">PCQ y listas de direcciones</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.control_pcq" @change="setControlMode('control_pcq')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.control_pcq ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.control_pcq ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- HotSpot -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.hotspot ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control HotSpot</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Gestionar usuarios HotSpot</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.hotspot" @change="setControlMode('hotspot')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.hotspot ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.hotspot ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- PPPOE -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.pppoe ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Control PPPOE</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Gestión de PPPOE</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.pppoe" @change="setControlMode('pppoe')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.pppoe ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.pppoe ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- DHCP Leases — oculto del UI hasta documentar su uso (la carga DHCP existe en backend; quitar v-if para reactivar) -->
-                <label
-                  v-if="false"
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.dhcp_leases ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">DHCP Leases</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Control de leases DHCP</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.dhcp_leases" @change="setControlMode('dhcp_leases')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.dhcp_leases ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.dhcp_leases ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- RADIUS -->
-                <label
-                  class="flex items-center justify-between gap-4 p-3 rounded-xl border bg-white dark:bg-gray-800 cursor-pointer transition-colors"
-                  :class="form.radius ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                >
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">RADIUS (AAA)</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">El router consulta al servidor RADIUS en cada conexión</div>
-                  </div>
-
-                  <input type="checkbox" :checked="form.radius" @change="setControlMode('radius')" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.radius ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.radius ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-              </div>
-
-              <!-- Sub-opción: Tipo de limitación PPPoE -->
-              <div v-if="form.pppoe" class="mt-4 p-4 rounded-xl border border-blue-200 dark:border-blue-900/40 bg-blue-50/50 dark:bg-blue-900/10">
-                <div class="text-sm font-medium text-gray-700 dark:text-gray-200 mb-1">Tipo de limitación PPPoE</div>
-                <p class="hint mb-3">El secret PPPoE (usuario/contraseña) siempre se crea. Elige cómo se aplica el límite de velocidad.</p>
-
-                <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <label
-                    class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors bg-white dark:bg-gray-800"
-                    :class="form.pppoe_limit_mode === 'dynamic' ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                  >
-                    <input type="radio" value="dynamic" v-model="form.pppoe_limit_mode" class="mt-1 accent-blue-600" />
-                    <div class="text-sm">
-                      <div class="font-medium text-gray-700 dark:text-gray-200">Dinámica</div>
-                      <div class="text-xs text-gray-500 dark:text-gray-400">Mikrotik limita con el rate-limit del perfil/plan. No crea Simple Queue.</div>
-                    </div>
-                  </label>
-
-                  <label
-                    class="flex items-start gap-3 p-3 rounded-lg border cursor-pointer transition-colors bg-white dark:bg-gray-800"
-                    :class="form.pppoe_limit_mode === 'queue' ? 'border-blue-500 ring-1 ring-blue-500/40' : 'border-gray-200 dark:border-gray-700'"
-                  >
-                    <input type="radio" value="queue" v-model="form.pppoe_limit_mode" class="mt-1 accent-blue-600" />
-                    <div class="text-sm">
-                      <div class="font-medium text-gray-700 dark:text-gray-200">Por Simple Queue</div>
-                      <div class="text-xs text-gray-500 dark:text-gray-400">Además del secret, crea una regla Simple Queue con el límite del plan.</div>
-                    </div>
-                  </label>
-                </div>
-              </div>
-            </div>
-
-            <!-- ============ OPCIONES ADICIONALES ============ -->
-            <div class="col-span-2">
-              <div class="mb-3">
-                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200">Opciones adicionales</h3>
-                <p class="hint">Se pueden combinar con el método de control.</p>
-              </div>
-
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-
-                <!-- Agregar Cliente en Mikrotik -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Agregar Cliente en Mikrotik</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Añadir clientes automáticamente al RB</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.agregar_cliente_mkt" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.agregar_cliente_mkt ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.agregar_cliente_mkt ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Historial de Tráfico -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Historial de Tráfico</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Guardar métricas de tráfico</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.historial_trafico" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.historial_trafico ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.historial_trafico ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- IP Bindings -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">IP Bindings</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Forzar IP a MAC</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.ip_bindings" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.ip_bindings ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.ip_bindings ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Amarre -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Amarre IP/MAC</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Bloqueo por pares IP-MAC</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.amarre" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.amarre ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.amarre ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-                <!-- Falla General -->
-                <label class="flex items-center justify-between gap-4 p-3 rounded-xl border
-                              border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800">
-                  <div class="text-sm">
-                    <div class="font-medium text-gray-700 dark:text-gray-200">Falla General</div>
-                    <div class="text-xs text-gray-500 dark:text-gray-400">Activar estado de falla</div>
-                  </div>
-
-                  <input type="checkbox" v-model="form.falla_general" class="sr-only" />
-
-                  <span
-                    class="relative inline-flex items-center h-6 w-11 rounded-full transition-colors duration-200"
-                    :class="form.falla_general ? 'bg-blue-600' : 'bg-gray-300 dark:bg-gray-600'"
-                  >
-                    <span
-                      class="absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform duration-200"
-                      :style="{ transform: form.falla_general ? 'translateX(20px)' : 'translateX(0)' }"
-                    ></span>
-                  </span>
-                </label>
-
-              </div>
-            </div>
-
-            <!-- COMENTARIOS -->
-            <div class="col-span-2">
-                <label class="label">Comentarios</label>
-                <textarea v-model="form.comentarios_router" rows="3" class="textarea"></textarea>
-            </div>
-
-              <!-- ACTIVO -->
-              <div class="col-span-2 flex items-center gap-3">
-                <span class="label">Activo</span>
-
-                <label class="relative inline-flex items-center cursor-pointer">
-                  <input type="checkbox" v-model="form.activo" class="sr-only peer" />
-                  <div
-                    class="w-11 h-6 bg-gray-300 peer dark:bg-gray-700 peer-checked:bg-blue-600 rounded-full transition"
-                  ></div>
-                  <div
-                    class="absolute left-1 top-1 w-4 h-4 bg-white rounded-full
-                          peer-checked:translate-x-5 transition"
-                  ></div>
-                </label>
-              </div>
-
-            <!-- BOTÓN -->
-            <div class="col-span-2 mt-4">
-                <button type="submit" class="btn-primary w-full">
-                  {{ loading ? 'Guardando...' : 'Guardar Cambios' }}
-                </button>
-            </div>
-
-        </form>
-      </div>
+        <!-- Barra de guardado: queda a la vista mientras se recorre el formulario -->
+        <div
+          class="sticky bottom-0 z-20 -mx-4 border-t border-gray-200 bg-gray-50/90 px-4 py-3 backdrop-blur
+                 dark:border-gray-700 dark:bg-gray-900/90 sm:-mx-6 sm:px-6 lg:-mx-8 lg:px-8"
+        >
+          <div class="flex items-center justify-end gap-3">
+            <span v-if="dirty" class="mr-auto text-xs font-medium text-amber-700 dark:text-amber-400">
+              Tienes cambios sin guardar
+            </span>
+            <button type="button" class="btn-secondary" @click="goBack">Cancelar</button>
+            <button type="submit" class="btn-primary" :disabled="saving" data-testid="router-save">
+              <icon-lucide-loader-2 v-if="saving" class="h-4 w-4 animate-spin" />
+              {{ saving ? 'Guardando…' : 'Guardar cambios' }}
+            </button>
+          </div>
+        </div>
+      </form>
     </main>
   </div>
 </template>
+
 <script setup>
-import { ref, reactive, onMounted, watch } from "vue"
+import { ref, reactive, computed, onMounted } from "vue"
 import { useRouter, useRoute } from "vue-router"
-import { apiClient } from "@/services/api"
 import catalogsApi from "@/services/api/catalogs"
 import routersApi from "@/services/api/routers"
 import BillingPanel from "@/components/BillingPanel.vue"
 import NotificationToast from "@/components/NotificationToast.vue"
+import RouterSection from "@/components/routers/RouterSection.vue"
+import RouterSwitch from "@/components/routers/RouterSwitch.vue"
+import RouterControlFields from "@/components/routers/RouterControlFields.vue"
+import RouterTunnelPanel from "@/components/routers/RouterTunnelPanel.vue"
+import { normalizeRouterControlMode } from "@/utils/routerControlMode"
 
 const router = useRouter()
 const route = useRoute()
 const routerId = route.params.id // ID del router a editar
-const loading = ref(false)
+const loaded = ref(false)
+const saving = ref(false)
 const toast = ref(null)
 const showPassword = ref(false)
 // ¿Hay contraseña guardada? La API sólo dice eso, nunca el valor (P-2).
 const hasStoredPassword = ref(false)
+const loadedName = ref("")
 
-// VPN Script variables
-const vpnScript = ref("")
-const loadingScript = ref(false)
-const copied = ref(false)
-const verifyingConnection = ref(false)
-const connectionStatus = ref(null)
-
+// ¿Ya se generó el script del central? Antes la ficha no lo sabía y abría con
+// «Activar Script» apagado, como si el router fuera nuevo.
+const vpnConfigured = ref(false)
 // Transporte del túnel con el CORE: lo que dice la ficha y lo que ISPWatch usa
 // de verdad. Pueden diferir (WireGuard apagado en ISPWatch, P-146).
 const vpnTransport = reactive({ stored: 'l2tp', effective: 'l2tp' })
-const transportLabel = (transport) => (transport === 'wireguard' ? 'WireGuard' : 'L2TP')
 
 /* ============================
    FUNCIONES DE LIMPIEZA (Billing)
@@ -670,11 +244,6 @@ const cleanInt = (val) => {
   if (val === undefined || val === null || val === "" || val === false || val === "false") return null
   const n = Number(val)
   return isNaN(n) ? null : n
-}
-
-const cleanDay = (val) => {
-  if (!val || val === "false" || val === false) return null
-  return String(val).padStart(2, "0")
 }
 
 // Normaliza "HH:MM" (del <input type="time">) al formato TIME de Postgres
@@ -743,7 +312,6 @@ const form = reactive({
   falla_general: false,
   comentarios_router: "",
   activo: true,
-  script_activo: false,
 
   facturacion_activa: false,
   billing: {
@@ -770,33 +338,19 @@ const form = reactive({
   }
 })
 
-/* ============================
-   MÉTODO DE CONTROL (exclusivo)
-   Solo uno de estos puede estar activo a la vez.
-============================ */
-// El orden espeja el de CustomerProvisioningService::resolveControlMode() y el
-// del trait NormalizesRouterControlMode del backend. Si cambia en un lado tiene
-// que cambiar en los tres.
-const CONTROL_MODES = ['radius', 'simple_queue', 'control_pcq', 'hotspot', 'pppoe', 'dhcp_leases']
-
-const setControlMode = (mode) => {
-  const enable = !form[mode]
-  CONTROL_MODES.forEach((m) => { form[m] = false })
-  form[mode] = enable
-  // Al activar PPPoE, asegurar un valor de limitación por defecto.
-  if (mode === 'pppoe' && enable && !form.pppoe_limit_mode) {
-    form.pppoe_limit_mode = 'dynamic'
-  }
-}
+// «Tienes cambios sin guardar»: foto del formulario tal como llegó de la API.
+const snapshot = ref("")
+const takeSnapshot = () => { snapshot.value = JSON.stringify(form) }
+const dirty = computed(() => loaded.value && snapshot.value !== JSON.stringify(form))
 
 /* ============================
    CARGAR DATOS DEL ROUTER (EDIT)
 ============================ */
 const loadRouterData = async () => {
-  loading.value = true
   try {
     const { data } = await routersApi.getOne(routerId)
 
+    loadedName.value = data.name || ""
     form.nombre = data.name || ""
     form.ip = data.ip || ""
     form.ipv6 = data.ipv6 || ""
@@ -815,7 +369,7 @@ const loadRouterData = async () => {
     form.version = data.firmware_version || null
     form.comentarios_router = data.comments || ""
     form.activo = data.status === 'active'
-    
+
     // Mapeo de Checkboxes
     form.agregar_cliente_mkt = !!data.agregar_cliente_mkt
     form.historial_trafico = !!data.historial_trafico
@@ -828,99 +382,117 @@ const loadRouterData = async () => {
     form.dhcp_leases = !!data.dhcp_leases
     form.falla_general = !!data.falla_general
     form.pppoe_limit_mode = data.pppoe_limit_mode || 'dynamic'
-
     form.radius = !!data.radius
 
+    vpnConfigured.value = data.vpn_configured === true
     vpnTransport.stored = data.vpn_transport === 'wireguard' ? 'wireguard' : 'l2tp'
     vpnTransport.effective = data.vpn_transport_effective === 'wireguard' ? 'wireguard' : 'l2tp'
 
-    // Normalizar: el método de control es excluyente. Si por datos legados
-    // hubiera más de uno activo, conservar solo el primero por prioridad.
-    const active = CONTROL_MODES.filter((m) => form[m])
-    if (active.length > 1) {
-      CONTROL_MODES.forEach((m) => { form[m] = false })
-      form[active[0]] = true
-    }
+    // El método de control es excluyente. Si por datos legados hubiera más de
+    // uno activo, se conserva solo el primero por prioridad.
+    normalizeRouterControlMode(form)
 
-    // 👇 COORDENADAS - PostGIS returns WKT format like "SRID=4326;POINT(-75.8383 21.7484)"
+    // COORDENADAS - PostGIS returns WKT format like "SRID=4326;POINT(-75.8383 21.7484)"
     if (data.coordinates) {
-        try {
-            // Simple regex to extract coordinates from WKT POINT format
-            const match = data.coordinates.match(/POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/i);
-            if (match) {
-                const lng = parseFloat(match[1]);
-                const lat = parseFloat(match[2]);
-                
-                // Validate coordinates are within Earth's range
-                if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
-                    form.coordenadas = `${lat.toFixed(6)}, ${lng.toFixed(6)}`;
-                }
-            }
-        } catch (e) {
-            console.error("Error parsing coordinates:", e);
+      const match = String(data.coordinates).match(/POINT\s*\(\s*([-\d.]+)\s+([-\d.]+)\s*\)/i)
+      if (match) {
+        const lng = parseFloat(match[1])
+        const lat = parseFloat(match[2])
+        if (!isNaN(lat) && !isNaN(lng) && lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180) {
+          form.coordenadas = `${lat.toFixed(6)}, ${lng.toFixed(6)}`
         }
+      }
     }
 
-    // Mapear Billing
-    // Helper: extrae el día (1-31) de una fecha YYYY-MM-DD
+    // Mapear Billing. Helper: extrae el día (1-31) de una fecha YYYY-MM-DD
     const extractDay = (dateStr) => {
       if (!dateStr) return null
       const parts = String(dateStr).split('-')
-      if (parts.length === 3) {
-        return parseInt(parts[2], 10)
-      }
-      return null
+      return parts.length === 3 ? parseInt(parts[2], 10) : null
     }
 
     if (data.billing) {
-        form.facturacion_activa = true
-        form.billing.id = data.billing.id
-        
-        // Convert to strings since DayPicker expects string modelValue
-        const dayCreate = extractDay(data.billing.create_invoice)
-        const dayCut = extractDay(data.billing.cut_day)
-        const dayPay = extractDay(data.billing.payment_day)
-        const dayRemind = extractDay(data.billing.payment_reminder)
-        
-        form.billing.create_invoice = dayCreate !== null ? String(dayCreate) : null
-        form.billing.cut_day = dayCut !== null ? String(dayCut) : null
-        form.billing.pay_day = dayPay !== null ? String(dayPay) : null
-        form.billing.remember_day = dayRemind !== null ? String(dayRemind) : null
+      form.facturacion_activa = true
+      form.billing.id = data.billing.id
 
-        // Horas (TIME en BD → "HH:MM" para el input). Filas viejas sin columna
-        // llegan undefined → medianoche.
-        form.billing.create_invoice_time = sqlToTime(data.billing.create_invoice_time)
-        form.billing.cut_time = sqlToTime(data.billing.cut_time)
-        form.billing.remember_time = sqlToTime(data.billing.payment_reminder_time)
-        
-        form.billing.overdue_invoices = data.billing.overdue_invoices
-        // null explícito = sin tope; ausente (config anterior a la columna) = 2,
-        // que es el default de la migración.
-        form.billing.stop_invoicing_extra = data.billing.stop_invoicing_extra === undefined
-          ? 2
-          : (data.billing.stop_invoicing_extra === null ? null : Number(data.billing.stop_invoicing_extra))
-        form.billing.amount = data.billing.amount
-        form.billing.metodo = data.billing.id_type
-        form.billing.comentarios = data.billing.comments || ''
-        form.billing.notificar_wpp = !!data.billing.notificar_wpp
-        // payment_reminder_enabled defaults to true when undefined/null for backwards compat
-        // with rows created before the column existed.
-        form.billing.payment_reminder_enabled = data.billing.payment_reminder_enabled === false ? false : true
-        form.billing.notification_type = data.billing.notification_type || 'email'
-        form.billing.billing_mode = data.billing.billing_mode || 'anticipado'
-        form.billing.first_invoice_policy = data.billing.first_invoice_policy || 'none'
-        form.billing.first_invoice_free_months = Number(data.billing.first_invoice_free_months ?? 0)
+      // Convert to strings since DayPicker expects string modelValue
+      const dayCreate = extractDay(data.billing.create_invoice)
+      const dayCut = extractDay(data.billing.cut_day)
+      const dayPay = extractDay(data.billing.payment_day)
+      const dayRemind = extractDay(data.billing.payment_reminder)
+
+      form.billing.create_invoice = dayCreate !== null ? String(dayCreate) : null
+      form.billing.cut_day = dayCut !== null ? String(dayCut) : null
+      form.billing.pay_day = dayPay !== null ? String(dayPay) : null
+      form.billing.remember_day = dayRemind !== null ? String(dayRemind) : null
+
+      // Horas (TIME en BD → "HH:MM" para el input). Filas viejas sin columna
+      // llegan undefined → medianoche.
+      form.billing.create_invoice_time = sqlToTime(data.billing.create_invoice_time)
+      form.billing.cut_time = sqlToTime(data.billing.cut_time)
+      form.billing.remember_time = sqlToTime(data.billing.payment_reminder_time)
+
+      form.billing.overdue_invoices = data.billing.overdue_invoices
+      // null explícito = sin tope; ausente (config anterior a la columna) = 2,
+      // que es el default de la migración.
+      form.billing.stop_invoicing_extra = data.billing.stop_invoicing_extra === undefined
+        ? 2
+        : (data.billing.stop_invoicing_extra === null ? null : Number(data.billing.stop_invoicing_extra))
+      form.billing.amount = data.billing.amount
+      form.billing.metodo = data.billing.id_type
+      form.billing.comentarios = data.billing.comments || ''
+      form.billing.notificar_wpp = !!data.billing.notificar_wpp
+      // payment_reminder_enabled defaults to true when undefined/null for backwards compat
+      // with rows created before the column existed.
+      form.billing.payment_reminder_enabled = data.billing.payment_reminder_enabled === false ? false : true
+      form.billing.notification_type = data.billing.notification_type || 'email'
+      form.billing.billing_mode = data.billing.billing_mode || 'anticipado'
+      form.billing.first_invoice_policy = data.billing.first_invoice_policy || 'none'
+      form.billing.first_invoice_free_months = Number(data.billing.first_invoice_free_months ?? 0)
     }
 
+    takeSnapshot()
+    loaded.value = true
   } catch (e) {
     console.error("Error cargando router:", e)
     toast.value?.error(
-      'Error al cargar datos',
-      'No se pudieron cargar los datos del router. Verifica tu conexión e intenta nuevamente.'
+      'No se pudo abrir el router',
+      'Revisa tu conexión e inténtalo de nuevo.'
     )
     router.push('/routers')
-  } finally {
-    loading.value = false
+  }
+}
+
+/* ============================
+   TÚNEL CONECTADO
+============================ */
+// verify-vpn ya guardó en la base la IP del túnel. Aquí solo se refleja en el
+// campo, y solo si nadie lo tocó: antes se recargaba el formulario entero y se
+// perdía lo que el operador llevaba escrito.
+// Un valor que el servidor ya guardó por su cuenta. Entra al campo solo si el
+// operador no lo tocó, y entra también a la foto: no es un cambio sin guardar.
+const adoptServerValue = (key, value) => {
+  if (value === null || value === undefined || value === '') return
+  const base = JSON.parse(snapshot.value || '{}')
+  if (base[key] === form[key]) form[key] = value
+  base[key] = value
+  snapshot.value = JSON.stringify(base)
+}
+
+const onTunnelConnected = ({ ip, user_rb }) => {
+  adoptServerValue('ip', ip)
+  adoptServerValue('usuario', user_rb)
+}
+
+// Generar el script deja en la base el usuario «ispwatch» y su contraseña. Sin
+// traerlos, el campo seguía vacío y «Guardar cambios» borraba ese usuario.
+const onScriptGenerated = async () => {
+  try {
+    const { data } = await routersApi.getOne(routerId)
+    adoptServerValue('usuario', data.user_rb)
+    hasStoredPassword.value = data.has_password_rb === true
+  } catch (e) {
+    console.error("No se pudo releer el router tras generar el script:", e)
   }
 }
 
@@ -1025,164 +597,55 @@ const saveRouter = async () => {
     payload.billing = buildBillingPayload()
   }
 
+  saving.value = true
   try {
     await routersApi.update(routerId, payload)
   } catch (error) {
     console.error("❌ Error actualizando router:", error)
     toast.value?.error(
-      'Error al actualizar router',
-      error?.response?.data?.message || error?.message || 'Ocurrió un error inesperado. Intenta nuevamente.'
+      'No se guardaron los cambios',
+      error?.response?.data?.message || error?.message || 'Revisa los datos e inténtalo de nuevo.'
     )
+    saving.value = false
     return
   }
 
-  toast.value?.success(
-    'Router actualizado exitosamente',
-    'Los cambios se han guardado correctamente en la base de datos.'
-  )
-  
+  takeSnapshot()
+  toast.value?.success('Cambios guardados', `${form.nombre} quedó actualizado.`)
+
   setTimeout(() => {
     router.push("/routers")
   }, 1500)
 }
 
-/* ============================
-   VPN SCRIPT FUNCTIONS
-============================ */
-const loadVpnScript = async () => {
-  if (!form.script_activo) return
-  
-  loadingScript.value = true
-  vpnScript.value = ""
-  
-  try {
-    const { data } = await apiClient.get(`/routers/${routerId}/vpn-script`)
-    
-    if (data.success) {
-      vpnScript.value = data.script
-    } else {
-      vpnScript.value = ""
-      console.error("Error loading VPN script:", data.message || "Unknown error")
-      toast.value?.error(
-        'Error al cargar script VPN',
-        data.message || 'No se pudo obtener el script. Intenta nuevamente.'
-      )
-    }
-  } catch (error) {
-    console.error("Error fetching VPN script:", error)
-    vpnScript.value = ""
-    
-    const status = error.response?.status
-    let errorMsg = 'Error de conexión al cargar el script.'
-    
-    if (status === 401) {
-      errorMsg = 'Sesión expirada. Por favor, vuelve a iniciar sesión.'
-    } else if (status === 404) {
-      errorMsg = 'Router no encontrado.'
-    } else if (status === 500) {
-      errorMsg = 'Error del servidor al generar el script VPN.'
-    } else if (error.response?.data?.message) {
-      errorMsg = error.response.data.message
-    }
-    
-    toast.value?.error('Error al cargar script VPN', errorMsg)
-  } finally {
-    loadingScript.value = false
-  }
-}
-
-
-const copyScript = async () => {
-  if (!vpnScript.value) return
-  
-  try {
-    await navigator.clipboard.writeText(vpnScript.value)
-    copied.value = true
-    setTimeout(() => {
-      copied.value = false
-    }, 2000)
-  } catch (error) {
-    console.error("Error copying to clipboard:", error)
-    alert("Error al copiar el script")
-  }
-}
-
-const verifyConnection = async () => {
-  verifyingConnection.value = true
-  connectionStatus.value = null
-  
-  try {
-    const { data } = await apiClient.post(`/routers/${routerId}/verify-vpn`)
-    
-    connectionStatus.value = {
-      connected: data.connected,
-      message: data.message,
-      assigned_ip: data.assigned_ip,
-    }
-    
-    // Si la conexión fue exitosa, actualizar todos los datos del router
-    if (data.connected && data.assigned_ip) {
-      form.ip = data.assigned_ip
-      
-      if (data.user_rb) {
-        form.usuario = data.user_rb
-      }
-      
-      await loadRouterData()
-      
-      toast.value?.success(
-        'Conexión VPN verificada',
-        `Datos actualizados: IP: ${data.assigned_ip}, Usuario: ${data.user_rb || 'N/A'}`
-      )
-    }
-    
-  } catch (error) {
-    console.error("Error verifying connection:", error)
-    connectionStatus.value = {
-      connected: false,
-      message: error.response?.data?.message || "Error al verificar la conexión",
-      assigned_ip: null,
-    }
-  } finally {
-    verifyingConnection.value = false
-  }
-}
-
 const goBack = () => router.back()
-
-// Watch for script activation to load VPN script
-watch(() => form.script_activo, (newValue) => {
-  if (newValue) {
-    loadVpnScript()
-  }
-})
 
 onMounted(async () => {
   await loadInitialData()
   await loadRouterData()
-  
-  // Load VPN script if already activated
-  if (form.script_activo) {
-    await loadVpnScript()
-  }
 })
 </script>
 
-
 <style scoped>
-.label {
-  @apply block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1;
+.field-label {
+  @apply mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300;
 }
-.input, .textarea {
-  @apply w-full border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 
-         text-gray-900 dark:text-gray-100 rounded-lg p-2.5 focus:ring-blue-500 focus:border-blue-500;
+.field-input {
+  @apply w-full rounded-lg border border-gray-300 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder-gray-400
+         focus:border-blue-500 focus:outline-none focus:ring-2 focus:ring-blue-500/40
+         dark:border-gray-600 dark:bg-gray-900/40 dark:text-gray-100 dark:placeholder-gray-500;
+}
+.field-hint {
+  @apply mt-1.5 text-xs text-gray-500 dark:text-gray-400;
 }
 .btn-primary {
-  @apply text-white bg-blue-700 hover:bg-blue-800 focus:ring-4 focus:ring-blue-300 
-         font-medium rounded-lg text-sm px-5 py-2.5 dark:bg-blue-600 dark:hover:bg-blue-700 
-         focus:outline-none dark:focus:ring-blue-800 transition-colors;
+  @apply inline-flex items-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-semibold text-white shadow-sm
+         transition-colors hover:bg-blue-700 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+         focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-60 dark:focus-visible:ring-offset-gray-900;
 }
-.hint {
-    @apply mt-1 text-xs text-gray-500 dark:text-gray-400;
+.btn-secondary {
+  @apply inline-flex items-center rounded-lg border border-gray-300 bg-white px-4 py-2.5 text-sm font-medium text-gray-700
+         transition-colors hover:bg-gray-50 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500
+         dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700;
 }
 </style>

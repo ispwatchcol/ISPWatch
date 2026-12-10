@@ -521,7 +521,8 @@ dio el router. Los dos más comunes:
 
 | El aviso dice | Qué revisar |
 |---|---|
-| *Nadie respondió en esa dirección* | El firewall del router: debe haber una regla que acepte al central desde la red del túnel (comentario `ISPWatch-CORE-MGMT`). Si el router tuvo alguna vez otro tipo de túnel, esa regla puede haber quedado con la red vieja. Re-aplicar el script de *Activar Script* la deja bien |
+| *Nadie respondió en esa dirección* | El firewall del router: debe haber una regla que acepte al central desde la red del túnel (comentario `ISPWatch-CORE-MGMT`). Si el router tuvo alguna vez otro tipo de túnel, esa regla puede haber quedado con la red vieja. Volver a pegar el script (*Editar router → Ver script*) la deja bien |
+| *connection failed* en el puerto SSH | Que el SSH del router acepte al central: si en *IP → Services* el SSH tiene **Available From** limitado a tus redes, falta la del túnel. Volver a pegar el script la agrega sola (desde 1.11.0) |
 | *el router RECHAZÓ el usuario y la contraseña* | Que el usuario y la contraseña del router en ISPWatch sigan siendo los del equipo |
 
 Mientras no se arregle, el intento queda en **Acciones Masivas → Failover de Cortes / Sincronización RB**, con el mismo
@@ -1653,15 +1654,54 @@ siguen apareciendo en la lista, pero no se suman en esos totales.
 
 ### 11.1 Agregar un router
 
-Los datos mínimos son: nombre, IP, usuario y contraseña de administración del equipo,
-versión de firmware y estado.
+En *Routers → Agregar Router* se abre **Nuevo router**, un formulario por secciones:
+**Datos del equipo**, **Acceso al equipo**, **Red de clientes**, **Control de clientes**,
+**Facturación** y **Notas y estado**. Los botones **Cancelar** y **Crear router** quedan
+siempre a la vista al pie de la pantalla.
 
-**Puertos:** por defecto API 8728 y web 80. **Si el SSH del equipo no está en el 22, tienes
-que indicarlo en el campo de puerto SSH**, o el sistema no podrá conectarse.
+Los datos mínimos son: nombre, IP, contraseña de administración del equipo y versión de
+RouterOS. El usuario ya viene puesto como `ispwatch`: el script del central crea ese usuario
+en el router **con la contraseña que escribas aquí**, así que no hace falta crearlo a mano.
+
+**Puertos:** por defecto SSH 22, API 8728 y web 80. **Si el SSH del equipo no está en el 22,
+indícalo en el campo de puerto SSH.** Desde la versión 1.11.0 el script deja el router en los
+puertos que tenga la ficha; antes los devolvía siempre a 22 y 8728.
+
+**Al crear el router, el sistema te lleva a su ficha** para el paso siguiente: conectarlo con
+el central (ver más abajo). Un router RADIUS vuelve a la lista, porque puede no tener un
+MikroTik detrás.
 
 **Al editar un router, la contraseña aparece vacía.** No se borró: por seguridad, el sistema
-ya no la muestra ni la envía al navegador. Si dejas el campo en blanco, se conserva la que
-estaba guardada. Escribe una solo si quieres cambiarla.
+ya no la muestra ni la envía al navegador. El campo dice *«Guardada · déjala en blanco para
+conservarla»*. Escribe una solo si quieres cambiarla, y cámbiala también en el router.
+
+#### Conectar el router con el central
+
+En **Editar router**, lo primero que ves es la tarjeta **Conexión con el central**. Dibuja el
+túnel entre el central de ISPWatch y tu router, y dice en palabras en qué estado está:
+
+| La tarjeta dice | Qué significa | Qué hacer |
+|---|---|---|
+| *A este router no se le ha generado el script del central* | Es un router nuevo para ISPWatch | Pulsa **Generar script** y sigue los tres pasos |
+| *Comprobando el túnel con el central…* | Se abrió la ficha de un router que ya tiene script | Espera unos segundos |
+| *Conectado por L2TP · IP … · lleva …* | Todo bien: el central llega al router | Nada |
+| *Sin conexión: el router no está conectado al central* | El túnel no está arriba | Si no pegaste el script, ábrelo con **Ver script**; si ya lo pegaste, revisa que el router tenga internet y pulsa **Comprobar conexión** en un minuto |
+
+Los tres pasos del script son: **1.** Copiar el script (botón **Copiar script**). **2.** Pegarlo
+en la terminal del router (Winbox → *New Terminal*) y pulsar Enter. **3.** Esperar unos segundos
+y pulsar **Comprobar conexión**.
+
+**No hay que tocar nada más en el router.** El script crea el usuario `ispwatch`, levanta el
+túnel y **deja entrar al central por SSH y API aunque hayas limitado esos servicios a tus
+propias redes** (*IP → Services → Available From*): agrega la red del túnel a esa lista sin
+quitar las que ya tenías. Si la lista está vacía (entra cualquiera), no la toca. Puedes pegarlo
+otra vez cuando quieras: no duplica nada.
+
+> **Antes de la versión 1.11.0** la ficha no sabía si un router ya tenía el script: *Editar
+> router* abría con el interruptor **Activar Script** apagado aunque el equipo llevara meses
+> conectado. Ese interruptor ya no existe; la tarjeta lo dice sola y comprueba el túnel al abrir.
+> Tampoco se pierde lo que estabas escribiendo al pulsar **Comprobar conexión**: antes el
+> formulario se recargaba entero.
 
 ### 11.2 El método de control
 
@@ -1757,8 +1797,8 @@ está en [7.1](#71-cómo-funciona-esto-es-lo-más-importante-del-sistema).
 | **Fijar interfaz WAN** | Indica cuál es la salida a internet |
 | **Aplicar reglas de bloqueo** | Instala en el equipo las reglas necesarias para cortar morosos |
 | **Verificar reglas de bloqueo** | Comprueba que las reglas siguen puestas |
-| **Generar script VPN** | Genera el texto para configurar el túnel del equipo |
-| **Verificar VPN** | Comprueba que el túnel está arriba |
+| **Generar script** / **Ver script** (en *Editar router*) | Genera el texto para configurar el túnel del equipo |
+| **Comprobar conexión** (en *Editar router*) / **Verificar VPN** | Comprueba que el túnel está arriba |
 
 > **"La VPN dice que está conectada y aun así nada funciona en ese router."** Suele ser un
 > **túnel duplicado**: dos equipos (o el mismo equipo con una configuración vieja que quedó puesta)
@@ -1843,9 +1883,9 @@ Por eso el primer paso de casi todo diagnóstico de red es **Verificar VPN**.
 
 **ISPWatch usa un solo tipo de túnel: L2TP**, en todos los equipos (v6 y v7). Se sabe que
 está vivo por la sesión activa contra el central. No tienes que elegir nada: el script VPN
-siempre arma ese túnel. En la ficha del router, junto a **Activar Script**, lo ves como
-**«Túnel con el central: L2TP»**. Si la ficha estaba marcada con otro tipo, debajo aparece un
-aviso en naranja que te dice por cuál lo gestiona ISPWatch de verdad.
+siempre arma ese túnel. En la ficha del router, en la tarjeta **Conexión con el central**, lo
+ves como **«Túnel: L2TP»**. Si la ficha estaba marcada con otro tipo, debajo aparece un aviso en
+naranja que te dice por cuál lo gestiona ISPWatch de verdad.
 
 > **Si en el equipo ves también un túnel WireGuard,** no es de ISPWatch: pertenece a otro
 > aplicativo. No lo borres pensando que sobra, y no le pidas a ISPWatch que lo use.

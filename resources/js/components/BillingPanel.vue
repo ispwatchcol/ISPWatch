@@ -1,12 +1,8 @@
 <template>
-  <div v-if="active" class="mt-0 col-span-2">
-    <div class="border border-gray-300 dark:border-gray-700 rounded-xl p-4 sm:p-6
-                bg-white dark:bg-gray-900 shadow-md w-full transition-colors">
-
-      <!-- Título -->
-      <h3 class="text-lg font-semibold text-gray-800 dark:text-gray-200 mb-4">
-        Facturación del Router
-      </h3>
+  <!-- Va dentro de la sección «Facturación» del formulario del router, que ya
+       pone el marco y el título. -->
+  <div v-if="active" class="col-span-2">
+    <div class="w-full">
 
       <!-- SUBGRID: cada evento (factura/corte/recordatorio) apila su Día + Hora
            en una celda; en móvil colapsa a 1 columna. -->

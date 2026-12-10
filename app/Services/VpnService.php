@@ -237,6 +237,7 @@ class VpnService
         $corePub  = $core['public_key'];
         $corePort = $core['listen_port'];
         $iface    = WireguardManager::IFACE;
+        $services = $this->managementServicesBlock($router, $mgmtNet);
 
         return <<<SCRIPT
 # ====================================
@@ -244,8 +245,7 @@ class VpnService
 # ====================================
 /user remove [find name="{$localUser}"]
 /user add name="{$localUser}" password="{$localPass}" group=full
-/ip service set api disabled=no port=8728
-/ip service set ssh disabled=no port=22
+{$services}
 
 # ====================================
 # TÚNEL WIREGUARD HACIA EL CORE
@@ -312,6 +312,60 @@ SCRIPT;
         }
 
         return $router->password_rb;
+    }
+
+    /**
+     * SSH y API del router, encendidos y abiertos para el central.
+     *
+     * Dos cosas que el script daba por hechas y rompían el «copiar y pegar»:
+     *
+     *  - «Available From». Si el ISP restringió el SSH o la API a sus propias
+     *    redes, el central queda fuera aunque el firewall lo acepte: RouterOS
+     *    corta la conexión antes de pedir la clave y el CORE solo ve
+     *    «connection failed». Fue CORE_TOCAIMA el 2026-12-09 (§ 155 de
+     *    BITACORA_TECNICA). El bloque suma la red del túnel a esa lista sin
+     *    tocar lo que ya había; si la lista está vacía (entra cualquiera), no
+     *    la toca.
+     *  - El puerto. Iba fijo a 22 y 8728, y pisaba el que el ISP había puesto
+     *    en la ficha (puerto_ssh / puerto_api), que es al que ISPWatch marca.
+     *
+     * La propiedad se llama `available-from` en los RouterOS 7 recientes y
+     * `address` en los v6 y v7 anteriores; se lee la que haya. Se escribe con
+     * :parse porque, en un `set` literal, un parámetro que la versión no
+     * conoce es error de sintaxis y no corre el script entero.
+     *
+     * Nowdoc + strtr: el código RouterOS va tal cual, sin escapar cada `$`.
+     */
+    private function managementServicesBlock(Router $router, string $mgmtNet): string
+    {
+        $apiPort = (int) ($router->puerto_api ?: 8728);
+
+        return strtr(<<<'ROS'
+/ip service set api disabled=no port=__API_PORT__
+/ip service set ssh disabled=no port=__SSH_PORT__
+
+# Si el SSH o la API solo aceptan ciertas redes («Available From»), se suma la
+# del central (__MGMT_NET__). Lo que ya estaba se conserva; si la lista está
+# vacía, entra cualquiera y no se toca.
+:foreach svc in={"ssh";"api"} do={
+    :do {
+        :local row ([/ip service print as-value where name=$svc]->0)
+        :local prop "available-from"
+        :local allowed ($row->"available-from")
+        :if ([:len [:tostr $allowed]] = 0) do={ :set prop "address"; :set allowed ($row->"address") }
+        :if ([:len [:tostr $allowed]] > 0 && [:typeof [:find [:tostr $allowed] "__MGMT_NET__"]] = "nil") do={
+            :local list ""
+            :foreach a in=$allowed do={ :set list ($list . [:tostr $a] . ",") }
+            [[:parse ("/ip service set [find name=" . $svc . "] " . $prop . "=" . $list . "__MGMT_NET__")]]
+            :log info ("ISPWatch: red del central agregada a Available From de " . $svc)
+        }
+    } on-error={ :log warning ("ISPWatch: no se pudo revisar Available From de " . $svc) }
+}
+ROS, [
+            '__API_PORT__' => (string) $apiPort,
+            '__SSH_PORT__' => (string) $router->sshPort(),
+            '__MGMT_NET__' => $mgmtNet,
+        ]);
     }
 
     public function generateL2tpScript(Router $router): string
@@ -412,6 +466,8 @@ SCRIPT;
 TENANT;
         }
 
+        $services = $this->managementServicesBlock($router, $mgmtNet);
+
         // Script con configuración completa: usuario de gestión + VPN
         return <<<SCRIPT
 # ====================================
@@ -422,8 +478,7 @@ TENANT;
 /user add name="{$localUser}" password="{$localPass}" group=full
 
 # Habilitar servicios para gestión remota
-/ip service set api disabled=no port=8728
-/ip service set ssh disabled=no port=22
+{$services}
 
 # ====================================
 # ACCESO DE GESTIÓN DESDE EL CORE (TÚNEL VPN)
