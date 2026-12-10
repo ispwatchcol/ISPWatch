@@ -113,7 +113,7 @@ class TicketIncidentsR2bTest extends TestCase
     {
         [$ajeno, $masivoAjeno] = $this->otroIsp();
         $ticket = $this->ticket();
-        $raiz = User::factory()->create(['tenant_id' => null, 'role_id' => 1]);
+        $raiz = $this->superadministrador();
 
         $this->actingAs($raiz)->patchJson("/api/support/{$ticket->id}/status", [
             'status' => TicketWorkflow::ASOCIADO_INCIDENTE_MASIVO, 'parent_ticket_id' => $masivoAjeno->id,
@@ -143,7 +143,7 @@ class TicketIncidentsR2bTest extends TestCase
 
         // El superadministrador, sin ISP, ve los del ISP por el que pregunta y
         // nada si no pregunta por ninguno.
-        $raiz = User::factory()->create(['tenant_id' => null, 'role_id' => 1]);
+        $raiz = $this->superadministrador();
 
         $this->actingAs($raiz)->getJson('/api/support/open-for')->assertOk()
             ->assertExactJson(['open_tickets' => [], 'active_incidents' => []]);
@@ -651,6 +651,25 @@ class TicketIncidentsR2bTest extends TestCase
     }
 
     // ── Ayudas ───────────────────────────────────────────────────────────
+
+    /**
+     * Superadministrador de plataforma: sin ISP y con el rol de id 1, que es el
+     * que `CheckPermission` deja pasar.
+     *
+     * El id se pone a mano: en PostgreSQL la secuencia no vuelve a 1 entre
+     * pruebas, así que el rol que crea `setUp()` sólo es el 1 en SQLite. Y no
+     * choca con ella: `setUp()` ya la hizo avanzar.
+     */
+    private function superadministrador(): User
+    {
+        if (! Role::withoutGlobalScopes()->whereKey(1)->exists()) {
+            (new Role)->forceFill([
+                'id' => 1, 'name' => 'Administrador', 'code' => 'administrador', 'permissions' => ['*'], 'tenant_id' => null,
+            ])->save();
+        }
+
+        return User::factory()->create(['tenant_id' => null, 'role_id' => 1]);
+    }
 
     /** @param  array<int, string>  $permisos */
     private function usuarioCon(array $permisos): User
