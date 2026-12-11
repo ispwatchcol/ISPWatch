@@ -3429,6 +3429,38 @@ que no es lo mismo que una fila con los días vacíos. Hay que revisar antes qu�
 **Recomendación.** Revisar esos lectores y, si toleran el `NULL`, mandar `billing` solo con el
 interruptor encendido.
 
+### 🚫 P-158 · Prepago anual con descuento: no se construye, lo resuelve la contabilidad del ISP
+
+**Decisión (2026-12-11): no se construye nada.** El caso lo resuelve la contabilidad de cada ISP
+con las herramientas que ya existen.
+
+**El problema.** Un cliente que paga el año por adelantado con descuento se registra como un pago
+suelto, que queda de saldo a favor. Como pagó menos que 12 mensualidades, el saldo se acaba antes
+de terminar el año y ese mes le llega una factura y, si no paga, el corte. Poner un ítem negativo
+en la factura del último mes depende de que alguien se acuerde.
+
+**Procedimiento para el ISP**, todo el mismo día del pago:
+1. En *Registrar pago*, registrar el pago por **lo que el cliente pagó de verdad**. Si hay
+   factura del mes pendiente, la paga, y el resto queda de saldo a favor.
+2. En la misma pantalla, pulsar **«Ajustar crédito»** (el lápiz junto al saldo a favor) y
+   escribir el **saldo total resultante**, no el descuento: saldo actual + descuento. Motivo:
+   «Descuento pago anual».
+3. Comprobar que el saldo a favor sea igual a *precio del plan × meses que faltan por facturar*.
+
+El ajuste entra en `customer_credits` como `adjusted`, con autor y motivo. `billing:audit-books`
+no lo cuenta como caja (C6 solo mira `earned`/`reversed`), así que la auditoría no lo marca.
+
+**Lo que el ISP debe saber:**
+- **Si el plan sube de precio durante el año, el saldo se acaba antes.** Se repite «Ajustar
+  crédito» o se cobra la diferencia.
+- **Si el cliente cancela, la devolución la calcula contabilidad.** Al ajustar el saldo a cero,
+  el motivo debe decirlo.
+- **No sirven ni `exclude_from_billing`** (apaga también el corte) **ni borrar facturas**.
+
+**Por qué no se construye.** Sería una entidad nueva (`customer_prepayments`) con reglas de cambio
+de plan, cancelación y congelamiento que cada ISP resuelve distinto. El ajuste de crédito ya
+cubre el caso, deja rastro y cuadra en la auditoría. Se reabre solo si varios ISP lo piden.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3626,6 +3658,7 @@ interruptor encendido.
 | **P-155** | Un rol sin `ticket_view_history` ve «No tienes permiso» al abrir cualquier ticket | Aviso rojo en cada ticket a quien sí puede verlo | 🟡 Media | 📋 Pendiente · no pedir el historial sin el permiso |
 | **P-156** | El script del central no abría *Available From* de SSH/API ni respetaba `puerto_ssh`/`puerto_api` | Con el SSH restringido a las redes del ISP, el central no entraba aunque el firewall lo aceptara (Tocaima, 2026-12-09) | 🟡 Media | ✅ Resuelta 2026-12-10 (§ 155): el script suma la red del túnel y usa los puertos de la ficha |
 | **P-157** | «Nuevo router» crea la facturación aunque el interruptor esté apagado | *Editar router* abre con «Facturar este router» encendido y sin días | 🟢 Baja | 📋 Pendiente · revisar quién lee `billing_router_id = NULL` y mandar `billing` solo si está encendido |
+| **P-158** | Prepago anual con descuento: el saldo a favor se acaba antes del año | Factura y corte a un cliente que ya pagó el año | 🟢 Baja | 🚫 No se construye (2026-12-11) · la contabilidad del ISP registra el pago real y suma el descuento con «Ajustar crédito» el mismo día |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
