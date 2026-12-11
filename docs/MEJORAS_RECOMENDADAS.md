@@ -3429,6 +3429,54 @@ que no es lo mismo que una fila con los días vacíos. Hay que revisar antes qu�
 **Recomendación.** Revisar esos lectores y, si toleran el `NULL`, mandar `billing` solo con el
 interruptor encendido.
 
+### 📋 P-158 · No hay prepago anual: el descuento por pagar el año depende de la memoria del operador
+
+Un cliente que paga el año por adelantado con descuento se registra hoy como un **pago suelto**,
+que queda de saldo a favor. Cada factura mensual se descuenta de ese saldo. Como el cliente pagó
+menos de 12 mensualidades, el saldo se acaba antes de terminar el año. Ese mes le llega una
+factura y, si no paga, el corte, salvo que alguien se acuerde de poner un ítem negativo
+(«Descuento pago anual») en la factura que toca. Con pocos clientes anuales se sostiene; con
+muchos, alguno se escapa y se le corta el servicio a quien ya pagó.
+
+Hay dos riesgos más:
+- **El precio no queda congelado.** Si el plan sube a mitad de año, las facturas salen al precio
+  nuevo y el saldo se acaba antes.
+- **No hay devolución.** Si el cliente cancela, nada calcula cuánto se le devuelve.
+
+**Mientras no exista la función**, el descuento se aplica **el mismo día del pago**, no al final
+del año, y en este orden:
+1. Agregar el ítem negativo a la factura del mes en curso.
+2. Después, registrar el pago por lo que el cliente pagó de verdad.
+
+Si se invierte el orden, el pago ya cubrió la factura y el ítem negativo la deja con saldo
+negativo: `addItems()` resta el ítem del `balance_due` sin mirar si la factura ya está pagada.
+El orden correcto solo funciona si el descuento no supera la factura del mes. Si la supera (por
+ejemplo, un 10 % anual equivale a 1,2 mensualidades), el resto sigue dependiendo de que alguien
+lo aplique el mes siguiente.
+
+**Recomendación: un prepago como entidad propia.**
+- **Tabla `customer_prepayments`** con cliente, plan, meses, inicio y fin del periodo, precio
+  pactado por mes, descuento y pago asociado.
+- **Una sola factura** al registrar el prepago: las mensualidades a precio pactado más una línea
+  de descuento, pagada con el pago real. Los libros cuadran en el acto (`pagos == aplicado + saldo`).
+- **El generador mensual salta los meses cubiertos**, como ya hace con la lápida `suppressed`:
+  `monthlyInvoiceExists()` (o un chequeo al lado) debe ver el periodo como facturado. Esos meses
+  no generan factura, recordatorio ni corte, y el cliente no tiene que salir del ciclo
+  (`exclude_from_billing` no sirve: también apaga el corte de los meses no cubiertos).
+- **Al vencer**, la facturación normal vuelve sola. Opcionalmente, avisar 30 días antes para
+  ofrecer la renovación.
+- **En la ficha y en el estado de cuenta:** «Pagado hasta AAAA-MM».
+
+**Lo que hay que decidir antes de construirlo:**
+1. **Cambio de plan a mitad del periodo.** ¿Se cobra la diferencia prorrateada, se espera al
+   vencimiento o se prohíbe?
+2. **Cancelación anticipada.** ¿Hay devolución? ¿A precio pactado o a precio de lista (se pierde
+   el descuento)?
+3. **Cliente cortado manualmente o retirado durante el periodo.** ¿Se congela el periodo?
+4. **Periodos.** ¿Solo 12 meses, o cualquier número (6, 3)?
+5. **Descuento por regla del ISP** (porcentaje configurable en Configuración) o escrito a mano
+   en cada prepago.
+
 ## 8. Tabla consolidada
 
 > **Dos avisos antes de usar esta tabla como índice.**
@@ -3626,6 +3674,7 @@ interruptor encendido.
 | **P-155** | Un rol sin `ticket_view_history` ve «No tienes permiso» al abrir cualquier ticket | Aviso rojo en cada ticket a quien sí puede verlo | 🟡 Media | 📋 Pendiente · no pedir el historial sin el permiso |
 | **P-156** | El script del central no abría *Available From* de SSH/API ni respetaba `puerto_ssh`/`puerto_api` | Con el SSH restringido a las redes del ISP, el central no entraba aunque el firewall lo aceptara (Tocaima, 2026-12-09) | 🟡 Media | ✅ Resuelta 2026-12-10 (§ 155): el script suma la red del túnel y usa los puertos de la ficha |
 | **P-157** | «Nuevo router» crea la facturación aunque el interruptor esté apagado | *Editar router* abre con «Facturar este router» encendido y sin días | 🟢 Baja | 📋 Pendiente · revisar quién lee `billing_router_id = NULL` y mandar `billing` solo si está encendido |
+| **P-158** | No hay prepago anual: el saldo de un pago adelantado con descuento se acaba antes del año y el descuento depende de un ítem negativo manual | Factura y corte a un cliente que ya pagó el año; el precio no queda congelado | 🟡 Media | 📋 Pendiente · mientras tanto, descuento el día del pago (ítem negativo antes del pago); decidir cambio de plan, cancelación y periodos antes de construir `customer_prepayments` |
 | **P-148** | Los scripts de L2TP y WireGuard comparten el comentario `ISPWatch-CORE-MGMT`: aplicar uno borra la regla de gestión del otro | Un router que tuvo el script de WireGuard queda sin gestión al volver a L2TP (hallado en § 152) | 🟡 Media | 📋 Pendiente · comentario por transporte, o que el diagnóstico lea la regla |
 | **P-60** | La comparación inicial/final del § 13 empareja por `test_type` **literal**: «RSSI» y «rssi» son tipos distintos y salen en filas separadas | Una comparación partida en dos filas parece que falta la medición final cuando existe | 🟡 Baja | 📋 Pendiente · con texto libre era inevitable sin inventar una normalización que el documento no pide; las sugerencias reducen el problema |
 | **P-49** | Ramas muertas de `pending` en las pantallas de facturación: no es un estado válido de `invoices.status` | Ninguno hoy; sugieren que el estado existe, y de ahí salió el desplegable que mandaba un valor inválido | 🟢 Baja | 📋 Pendiente · el desplegable sí se corrigió (2026-09-19) |
